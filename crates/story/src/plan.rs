@@ -87,6 +87,9 @@ pub struct Plan {
     /// in force), so it depends on behaviour that isn't built yet: it is reported as pending,
     /// not run, and verifies nothing.
     pub pending: bool,
+    /// The `Id:` of the story, or of the expectation it was made for. Its slug is made from it,
+    /// and its saved results don't depend on its title: they survive a rename or a move.
+    pub stable_id: Option<String>,
 }
 
 pub struct Planned {
@@ -122,7 +125,11 @@ pub fn plan_stories(suite: &Suite, analysis: &Analysis) -> Planned {
                 format!("{}--{}", story.slug, sc.slug)
             };
             let section = suite.section(story.section);
-            let slug = prefixed(&section.slug, &slug);
+            let slug = match &story.stable_id {
+                Some(id) if title == story.name => text::slug(id),
+                Some(id) => format!("{}--{}", text::slug(id), sc.slug),
+                None => prefixed(&section.slug, &slug),
+            };
             let inputs = sc.steps.iter().map(|s| Input {
                 action: s.action.clone(),
                 checks: &s.checks,
@@ -411,6 +418,11 @@ fn build<'a>(
                 .flat_map(|s| s.fired.iter().chain(&s.invariants)),
         )
         .any(|&e| suite.exp(e).pending);
+    let stable_id = match origin {
+        Origin::Story { story, .. } => suite.story(story).stable_id.clone(),
+        Origin::Coverage { target } => suite.exp(target).stable_id.clone(),
+        Origin::Reaching { .. } => None,
+    };
     Plan {
         origin,
         section,
@@ -422,6 +434,7 @@ fn build<'a>(
         start_invariants,
         steps,
         pending,
+        stable_id,
     }
 }
 
@@ -696,7 +709,10 @@ pub fn coverage_plans(suite: &Suite, analysis: &Analysis, plans: &[Plan]) -> Vec
             origin: Origin::Coverage { target: e.id },
             section: section.id,
             title,
-            slug: prefixed(&section.slug, &format!("coverage--{}", text::slug(&e.name))),
+            slug: match &e.stable_id {
+                Some(id) => format!("coverage--{}", text::slug(id)),
+                None => prefixed(&section.slug, &format!("coverage--{}", text::slug(&e.name))),
+            },
             start,
             given,
         };
@@ -780,7 +796,10 @@ pub fn visit_plans(suite: &Suite, analysis: &Analysis, plans: &[Plan]) -> Vec<Pl
                 meaning,
             });
         }
-        let base = prefixed(&section.slug, &format!("state--{}", text::slug(&e.name)));
+        let base = match &e.stable_id {
+            Some(id) => format!("state--{}", text::slug(id)),
+            None => prefixed(&section.slug, &format!("state--{}", text::slug(&e.name))),
+        };
         let mut slug = base.clone();
         let mut n = 2;
         while slugs.contains(&slug) {

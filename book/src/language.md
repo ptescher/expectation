@@ -273,6 +273,11 @@ Feature: Prices
 - A `<name>` that isn't a column is an error, and so is a row of the wrong length. A column
   nothing uses is a warning, since it changes nothing.
 - A Story can end with `Examples:` too, and is then one story for each row, scenarios and all.
+- The manual shows an expectation's rows as one table on its topic page: the title as written,
+  each `<column>` marked, then a row per example with what happens in it. A table counts as one
+  behaviour towards `big-feature`, however many rows it has.
+- With an `Id:`, each row's copy gets the id followed by its values: `Id: PRICE-1` makes
+  `PRICE-1-pro-high` and `PRICE-1-team-high`.
 
 ### Exceptions
 
@@ -439,7 +444,7 @@ expectation plan expectations --coverage --list --tag smoke   # what that would 
 - A test has the tags of its story, or of the expectation it was generated for and that
   expectation's feature, and of every section it is in.
 - `--section` (name, slug or directory, with the sections under it), `--tag` and `--grep`
-  (text in the title) each narrow the run, and may be given more than once: a test is run if
+  (text in the title, or an `Id:`) each narrow the run, and may be given more than once: a test is run if
   it is in one of the sections, *and* has one of the tags, *and* its title has one of the texts.
   `--skip-tag` leaves out a test with that tag whatever chose it.
 - `--owner` runs what a team owns (see [Who owns what](#who-owns-what)).
@@ -506,6 +511,34 @@ Feature: Paying by card
   it owns: a story's owner, or the owner of the expectation a generated test was made for.
 - `expectation status` gives each feature, expectation and story its `owner`.
 
+## Ids that outlast a rename
+
+A test's saved results, its pages in the manual and its screenshots are found by its name and
+section, so renaming a story or an expectation, or moving it to another section, starts its
+history again. `Id:` gives it a name that doesn't change:
+
+```gherkin
+Feature: Paying by card
+  Id: PAY
+  Expectation: 3-D Secure
+    Id: PAY-12                       # the ticket it came from, say
+    ...
+Story: Buying a gift card
+  Id: GIFT-3
+```
+
+- It goes right under a Feature, Expectation or Story, once. It is letters, digits, `-`, `_`
+  and `.`, and names one thing in the whole suite, ignoring case (`duplicate`).
+- A story's test, and the test generated for an expectation, are then known by it: their slug is
+  made from it, so their pages, screenshots and saved results stay put when the title or the
+  section changes. A change to the steps still makes a saved result out of date, as it should.
+  A story with several scenarios still knows each by its scenario's name.
+- `expectation status` gives each feature, expectation and story its `id`, and the
+  [Linear board](linear.md) keys each feature's issue on it.
+- `--grep PAY-12` chooses the tests with that id, as well as those whose titles say it.
+- Adding an `Id:` changes the slug once, so the test's earlier results are not carried over.
+  Add ids before the history matters, or accept one run without it.
+
 ## Every keyword
 
 | Line | Goes | Says |
@@ -536,6 +569,7 @@ Feature: Paying by card
 | `Tags: <tag>, …` | right under a Suite, Section, Feature, Expectation or Story | Labels for choosing tests to run. |
 | `Allow: <code>, …` | right under a Suite, Section, Feature, Expectation or Story | Warnings with these codes aren't reported there. |
 | `Owner: <owner>, …` | right under a Suite, Section, Feature, Expectation or Story, once | Who looks after it. |
+| `Id: <id>` | right under a Feature, Expectation or Story, once | A name that stays when the title or section changes. |
 | `Examples:` and a table | at the end of an Expectation or Story | One copy for each row, with each `<column>` filled in. |
 | `Story: <name>` | top level | A tutorial: narrative, introduction and scenarios. |
 | `Scenario: <name>` | in a Story | One path through it. |

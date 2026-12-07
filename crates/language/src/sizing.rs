@@ -60,12 +60,24 @@ pub fn check(suite: &Suite, diags: &mut Vec<Diagnostic>) {
     }
 
     for section in &suite.sections {
+        // An `Examples:` table is one behaviour, however many rows it has: the page shows it
+        // as one table.
         let shown = |f: &FeatureId| {
+            let mut tables: Vec<usize> = vec![];
             suite
                 .feature(*f)
                 .expectations
                 .iter()
-                .filter(|&&e| !suite.expectations[e.0 as usize].hidden)
+                .map(|&e| &suite.expectations[e.0 as usize])
+                .filter(|e| !e.hidden)
+                .filter(|e| match &e.row {
+                    Some(r) if tables.contains(&r.table) => false,
+                    Some(r) => {
+                        tables.push(r.table);
+                        true
+                    }
+                    None => true,
+                })
                 .count()
         };
         for f in &section.features {
@@ -73,7 +85,7 @@ pub fn check(suite: &Suite, diags: &mut Vec<Diagnostic>) {
             let n = shown(f);
             if n > MAX_BEHAVIOURS {
                 diags.push(
-                    Diagnostic::warning("big-feature", format!("feature «{}» has {} expectations in the docs", feature.name, n))
+                    Diagnostic::warning("big-feature", format!("feature «{}» has {} behaviours in the docs", feature.name, n))
                         .at(&feature.span, "")
                         .help(format!(
                             "a topic page reads best with 2 to {MAX_BEHAVIOURS} behaviours; split it into topics a reader would scan for"

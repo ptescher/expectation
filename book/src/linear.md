@@ -16,8 +16,11 @@ It needs Node 18 or later and has no dependencies. Without `--dry-run` it writes
 
 - **One issue per feature**, titled with the feature's name. The description lists its
   expectations with their approval and verdict, links to the source line (with `sourceUrl` in the
-  config), and ends with two lines it finds the issue by: `expectation-key:` (`section/slug`) and
-  `expectation-hash:` (a digest of what it wrote). Leave those two lines in.
+  config), and ends with two lines it finds the issue by: `expectation-key:` (the feature's
+  `Id:` if it has one, else `section/slug`) and `expectation-hash:` (a digest of what it
+  wrote). Leave those two lines in. Without an `Id:`, renaming or moving a feature orphans its
+  issue; with one, the issue follows it. Adding an `Id:` to a feature that already has an issue
+  moves the issue over to the new key.
 - **Labels**: `expectation` on every issue it manages, `spec:approved | partial | proposed |
   unmarked`, and `tests:verified | failed | unsupported | untested | not_run | pending`. Labels,
   not workflow states, because a workflow is one axis and a feature has two: whether the

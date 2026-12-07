@@ -37,6 +37,19 @@ pub struct RawFile {
     /// `Platform group: mobile = iOS | android`: a name for several platforms, usable wherever
     /// one is.
     pub platform_groups: Vec<RawGroup>,
+    /// The expectations written with `Examples:`, as written: each copy's `row` names one.
+    pub tables: Vec<RawTable>,
+}
+
+/// An expectation with `Examples:`, before it was copied for each row.
+#[derive(Debug, Clone)]
+pub struct RawTable {
+    /// The `Examples:` line.
+    pub span: Span,
+    pub title: String,
+    pub description: Vec<String>,
+    pub steps: Vec<RawStep>,
+    pub columns: Vec<String>,
 }
 
 /// `Owner: @checkout, @payments`.
@@ -155,6 +168,8 @@ pub struct RawFeature {
     pub expectations: Vec<RawExpectation>,
     /// `Tags:` under it.
     pub tags: Vec<String>,
+    /// `Id:` under it.
+    pub id: Option<(String, Span)>,
 }
 
 #[derive(Debug)]
@@ -177,6 +192,11 @@ pub struct RawExpectation {
     pub tags: Vec<String>,
     /// `Examples:` under it: it stands for one expectation per row.
     pub examples: Option<RawExamples>,
+    /// `Id:` under it.
+    pub id: Option<(String, Span)>,
+    /// The table it is a row of, once the Examples are expanded: which table (in the file), and
+    /// the row's values.
+    pub row: Option<(usize, Vec<String>)>,
 }
 
 #[derive(Debug)]
@@ -193,6 +213,8 @@ pub struct RawStory {
     pub tags: Vec<String>,
     /// `Examples:` under it: it stands for one story per row.
     pub examples: Option<RawExamples>,
+    /// `Id:` under it.
+    pub id: Option<(String, Span)>,
 }
 
 #[derive(Debug)]
@@ -350,6 +372,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                         description: vec![],
                         expectations: vec![],
                         tags: vec![],
+                        id: None,
                     });
                     Block::Feature
                 }
@@ -371,6 +394,8 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                             pending: false,
                             tags: vec![],
                             examples: None,
+                            id: None,
+                            row: None,
                         });
                         Block::Expectation
                     }
@@ -394,6 +419,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                         scenarios: vec![],
                         tags: vec![],
                         examples: None,
+                        id: None,
                     });
                     Block::Story
                 }
@@ -529,6 +555,51 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                     Diagnostic::error(
                         "examples",
                         "`Examples:` goes at the end of an Expectation or Story",
+                    )
+                    .at(&span, ""),
+                ),
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Id:") {
+            diags.extend(trailing_comment(&span, rest, false));
+            let id = rest.trim();
+            let well_formed = !id.is_empty()
+                && id
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            if !well_formed {
+                diags.push(
+                    Diagnostic::error(
+                        "syntax",
+                        "`Id:` takes one identifier that stays the same when the title changes: `Id: CART-12`",
+                    )
+                    .at(&span, "")
+                    .help("an id is letters, digits, `-`, `_` and `.`"),
+                );
+                continue;
+            }
+            let slot = match block {
+                Block::Feature => out.features.last_mut().map(|f| &mut f.id),
+                Block::Expectation => out
+                    .features
+                    .last_mut()
+                    .and_then(|f| f.expectations.last_mut())
+                    .map(|e| &mut e.id),
+                Block::Story => out.stories.last_mut().map(|s| &mut s.id),
+                _ => None,
+            };
+            match slot {
+                Some(Some((_, prev))) => diags.push(
+                    Diagnostic::error("syntax", "one `Id:` line names this")
+                        .at(&span, "")
+                        .at(prev, "the first"),
+                ),
+                Some(slot) => *slot = Some((id.to_string(), span)),
+                None => diags.push(
+                    Diagnostic::error(
+                        "syntax",
+                        "`Id:` goes right under a Feature, Expectation or Story",
                     )
                     .at(&span, ""),
                 ),
@@ -1406,6 +1477,14 @@ fn expand_examples(out: &mut RawFile, diags: &mut Vec<Diagnostic>) {
                 continue;
             }
             let mut first_bad = true;
+            let index = out.tables.len();
+            out.tables.push(RawTable {
+                span: table.span.clone(),
+                title: e.name.clone(),
+                description: e.description.clone(),
+                steps: e.steps.clone(),
+                columns: table.columns.clone(),
+            });
             for (row, at) in &table.rows {
                 let mut c = Copy {
                     table: &table,
@@ -1430,6 +1509,8 @@ fn expand_examples(out: &mut RawFile, diags: &mut Vec<Diagnostic>) {
                     pending: e.pending,
                     tags: e.tags.clone(),
                     examples: None,
+                    id: row_id(&e.id, row),
+                    row: Some((index, row.clone())),
                 };
                 // A missing column is the same mistake in every row: say it once.
                 if std::mem::take(&mut first_bad) {
@@ -1500,6 +1581,7 @@ fn expand_examples(out: &mut RawFile, diags: &mut Vec<Diagnostic>) {
                 scenarios,
                 tags: st.tags.clone(),
                 examples: None,
+                id: row_id(&st.id, row),
             };
             if std::mem::take(&mut first_bad) {
                 c.report(diags);
@@ -1508,6 +1590,22 @@ fn expand_examples(out: &mut RawFile, diags: &mut Vec<Diagnostic>) {
         }
     }
     out.stories = stories;
+}
+
+/// The id of a row's copy: the table's, then the row's values (`CART-12-pro-monthly`).
+fn row_id(id: &Option<(String, Span)>, row: &[String]) -> Option<(String, Span)> {
+    id.as_ref().map(|(id, span)| {
+        let values: Vec<String> = row
+            .iter()
+            .map(|v| {
+                v.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.')))
+                    .filter(|w| !w.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("-")
+            })
+            .collect();
+        (format!("{id}-{}", values.join("-")), span.clone())
+    })
 }
 
 /// Whether a `Scenario:` comes after line `i` before the next block: the story it is in has

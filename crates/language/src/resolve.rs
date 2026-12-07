@@ -6,9 +6,9 @@ use crate::step::{self, Meaning};
 use expectation_model::diagnostic::has_errors;
 use expectation_model::text;
 use expectation_model::{
-    Condition, Diagnostic, Event, EventId, ExpId, Expectation, Fact, Feature, FeatureId, Keyword,
-    Phrase, PhraseBody, PhraseId, Said, Scenario, Section, SectionId, Shift, Span, StepText, Story,
-    StoryId, StoryStep, Suite, Trigger, VarId, Vocabulary,
+    Condition, Diagnostic, Event, EventId, ExampleTable, ExpId, Expectation, Fact, Feature,
+    FeatureId, Keyword, Phrase, PhraseBody, PhraseId, Row, Said, Scenario, Section, SectionId,
+    Shift, Span, StepText, Story, StoryId, StoryStep, Suite, Trigger, VarId, Vocabulary,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -92,6 +92,25 @@ pub fn resolve(suite: &mut Suite, files: &[RawFile], diags: &mut Vec<Diagnostic>
             scoped,
             scope_of(scoped, &f.dir),
         );
+        let tables = suite.tables.len();
+        suite.tables.extend(f.tables.iter().map(|t| {
+            ExampleTable {
+                span: t.span.clone(),
+                title: t.title.clone(),
+                description: t.description.clone(),
+                steps: t
+                    .steps
+                    .iter()
+                    .map(|s| StepText {
+                        keyword: s.keyword,
+                        text: s.text.clone(),
+                        span: s.span.clone(),
+                        meaning: None,
+                    })
+                    .collect(),
+                columns: t.columns.clone(),
+            }
+        }));
         for rf in &f.features {
             let fid = FeatureId(suite.features.len() as u32);
             let mut feature = Feature {
@@ -104,6 +123,7 @@ pub fn resolve(suite: &mut Suite, files: &[RawFile], diags: &mut Vec<Diagnostic>
                 expectations: vec![],
                 approval: rf.approval,
                 tags: rf.tags.clone(),
+                stable_id: rf.id.as_ref().map(|i| i.0.clone()),
             };
             for re in &rf.expectations {
                 let id = ExpId(suite.expectations.len() as u32);
@@ -121,6 +141,10 @@ pub fn resolve(suite: &mut Suite, files: &[RawFile], diags: &mut Vec<Diagnostic>
                 by_key.entry(key).or_insert(id);
                 let mut built = expectation(id, fid, re, vocab, diags);
                 built.approval = built.approval.or(rf.approval);
+                built.row = re.row.as_ref().map(|(t, values)| Row {
+                    table: tables + t,
+                    values: values.clone(),
+                });
                 suite.expectations.push(built);
                 feature.expectations.push(id);
                 overrides.push((id, re.overrides.clone()));
@@ -208,9 +232,11 @@ pub fn resolve(suite: &mut Suite, files: &[RawFile], diags: &mut Vec<Diagnostic>
                 scenarios,
                 approval: rs.approval,
                 tags: rs.tags.clone(),
+                stable_id: rs.id.as_ref().map(|i| i.0.clone()),
             });
         }
     }
+    stable_ids(files, diags);
     unused_words(suite, files, diags);
     crate::sizing::check(suite, diags);
 }
@@ -1206,6 +1232,33 @@ fn expectation(
         pending: re.pending,
         approval: re.approval,
         tags: re.tags.clone(),
+        stable_id: re.id.as_ref().map(|i| i.0.clone()),
+        row: None,
+    }
+}
+
+/// Each `Id:` names one thing in the whole suite, whatever its kind. Ids are compared
+/// ignoring case, as people write `cart-12` for `CART-12`.
+fn stable_ids(files: &[RawFile], diags: &mut Vec<Diagnostic>) {
+    let mut seen: HashMap<String, &Span> = HashMap::new();
+    let all = files.iter().flat_map(|f| {
+        f.features
+            .iter()
+            .flat_map(|x| std::iter::once(&x.id).chain(x.expectations.iter().map(|e| &e.id)))
+            .chain(f.stories.iter().map(|s| &s.id))
+    });
+    for (id, span) in all.flatten() {
+        match seen.get(&id.to_lowercase()) {
+            Some(first) => diags.push(
+                Diagnostic::error("duplicate", format!("the id `{id}` is already used"))
+                    .at(span, "")
+                    .at(first, "first used here")
+                    .help("an id names one feature, expectation or story in the whole suite"),
+            ),
+            None => {
+                seen.insert(id.to_lowercase(), span);
+            }
+        }
     }
 }
 

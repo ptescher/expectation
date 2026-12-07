@@ -15,7 +15,8 @@ pub struct Selection {
     pub tags: Vec<String>,
     /// A test with any of these tags isn't, whatever else chose it.
     pub skip_tags: Vec<String>,
-    /// A test whose title has any of these in it, ignoring case, is chosen.
+    /// A test whose title has any of these in it, or whose `Id:` is one of them, ignoring
+    /// case, is chosen.
     pub titles: Vec<String>,
     /// A test owned by any of these (`Owner:` in the suite; the `@` may be left out) is chosen.
     pub owners: Vec<String>,
@@ -76,9 +77,10 @@ impl Selection {
                 (sections.is_empty() || sections.contains(&p.section))
                     && (tags.is_empty() || tags.iter().any(|t| mine.contains(t)))
                     && (titles.is_empty()
-                        || titles
-                            .iter()
-                            .any(|t| p.title.to_lowercase().contains(t.as_str())))
+                        || titles.iter().any(|t| {
+                            p.title.to_lowercase().contains(t.as_str())
+                                || p.stable_id.as_ref().is_some_and(|i| i.to_lowercase() == *t)
+                        }))
                     && (self.owners.is_empty()
                         || plan_owner(suite, p)
                             .is_some_and(|o| self.owners.iter().any(|n| o.is(n))))

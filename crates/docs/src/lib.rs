@@ -882,6 +882,91 @@ mod tests {
     }
 
     #[test]
+    fn an_examples_table_is_one_table_on_its_topic_page() {
+        let rows: String = (1..=12)
+            .map(|n| format!("      | {n} | {} |\n", n + 1))
+            .collect();
+        let src = format!(
+            "Suite: S
+Vocabulary:
+  State: the count is 0..20
+  Event: the user adds one
+Background:
+  Given the count is 0
+Feature: Counting
+  Expectation: Adding one to <n> makes <m>
+    Given the count is <n>
+    When the user adds one
+    Then the count is <m>
+    Examples:
+      | n | m |
+{rows}  Expectation: Starting at nothing
+    Then the count is at least 0
+"
+        );
+        let loaded = expectation_language::load_sources("S", &[("s.expect", &src)]);
+        assert!(!loaded.has_errors(), "{}", loaded.render_diagnostics());
+        // Twelve rows are one behaviour: the page isn't too big.
+        assert!(
+            !loaded.diagnostics.iter().any(|d| d.code == "big-feature"),
+            "{}",
+            loaded.render_diagnostics()
+        );
+        let suite = loaded.suite;
+        let analysis = expectation_graph::analyze(&suite);
+        let docs = Docs {
+            suite: &suite,
+            analysis: &analysis,
+            plans: &[],
+            report: None,
+            suite_dir: None,
+            siblings: &[],
+            outline: None,
+            inventory: &[],
+            contracts: &[],
+            partial: None,
+            look: Look::default(),
+        };
+        let pages = docs.pages();
+        let page = |end: &str| {
+            pages
+                .iter()
+                .find(|p| p.path.ends_with(end) && p.path.contains("counting"))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "no {end}: {:?}",
+                        pages.iter().map(|p| &p.path).collect::<Vec<_>>()
+                    )
+                })
+                .content
+                .clone()
+        };
+        let html = page(".html");
+        assert_eq!(html.matches("<h2>").count(), 2, "{html}");
+        assert!(
+            html.contains("<h2>Adding one to <var>n</var> makes <var>m</var></h2>"),
+            "{html}"
+        );
+        assert!(html.contains(r#"<table class="examples">"#));
+        // Each row has its copy's anchor, so links to it still land.
+        assert!(
+            html.contains(r#"<tr id="adding-one-to-7-makes-8">"#),
+            "{html}"
+        );
+        assert!(
+            html.contains("| 12 | 13 |"),
+            "the table as written is in How this is tested"
+        );
+        let md = page(".md");
+        assert!(md.contains("## Adding one to *n* makes *m*"), "{md}");
+        assert!(md.contains("| n | m | What happens | Tests |"), "{md}");
+        assert!(
+            md.contains(r#"<a id="adding-one-to-12-makes-13"></a>12"#),
+            "{md}"
+        );
+    }
+
+    #[test]
     fn a_term_links_to_its_outside_reference_in_both_formats() {
         let (md, html) = glossary_pages(Some(
             "AccountResponse | https://api.example.com/docs/models/AccountResponse",
@@ -1286,6 +1371,18 @@ Feature: Paying
         let map = page(&pages, "site/map.html");
         assert!(map.contains(r#"<a href="map-area7.html">"#) && !map.contains("<svg"));
         assert!(page(&pages, "site/map-area7.html").contains("<svg"));
+        // And the state map: an index, and the states from each section's setup.
+        let states = page(&pages, "site/states.html");
+        assert!(
+            states.contains(r#"<a href="states-area7.html">"#) && !states.contains("states-data")
+        );
+        let area = page(&pages, "site/states-area7.html");
+        assert!(
+            area.contains("states-data") && area.contains(r#"<a href="states.html">State map</a>"#)
+        );
+        // The Markdown report points at them, rather than drawing a map no viewer could.
+        let md = page(&pages, "tests.md");
+        assert!(md.contains("(site/states.html)") && !md.contains("```mermaid"));
         links_resolve(&pages);
     }
 
@@ -1295,11 +1392,10 @@ Feature: Paying
         let tests = page(&pages, "site/tests.html");
         assert!(tests.contains("href=\"test-") && !tests.contains("tests-area"));
         assert!(page(&pages, "site/map.html").contains("<svg"));
-        assert!(
-            !pages
-                .iter()
-                .any(|p| p.path.starts_with("site/tests-") || p.path.starts_with("site/map-"))
-        );
+        assert!(!pages.iter().any(|p| p.path.starts_with("site/tests-")
+            || p.path.starts_with("site/map-")
+            || p.path.starts_with("site/states-")));
+        assert!(page(&pages, "site/states.html").contains("states-data"));
         links_resolve(&pages);
     }
 

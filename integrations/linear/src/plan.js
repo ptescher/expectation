@@ -11,8 +11,12 @@ export const specLabel = (approval) => `spec:${approval}`;
 export const testsLabel = (verdict) => `tests:${verdict}`;
 const isOurs = (name) => name.startsWith('spec:') || name.startsWith('tests:') || name === PARENT_LABEL;
 
-/** A feature's identity on the board: its section and slug, stable until it is renamed. */
-export const keyOf = (f) => `${f.section || '.'}/${f.slug}`;
+/**
+ * A feature's identity on the board: its `Id:` if it has one, which survives a rename or a move;
+ * else its section and slug, stable until it is renamed.
+ */
+export const keyOf = (f) => (f.id ? `id:${f.id}` : placeOf(f));
+const placeOf = (f) => `${f.section || '.'}/${f.slug}`;
 
 const sourceLink = (f, sourceUrl) => {
   const where = `${f.file}:${f.line}`;
@@ -74,7 +78,15 @@ export function plan(features, issues, config = {}) {
   for (const f of features) {
     const w = wanted(f, config);
     seen.add(w.key);
-    const have = byKey.get(w.key);
+    // A feature given an `Id:` after its issue was made is found where it was, and its issue
+    // takes the new key.
+    let have = byKey.get(w.key);
+    let rekey = false;
+    if (!have && f.id && byKey.has(placeOf(f))) {
+      have = byKey.get(placeOf(f));
+      seen.add(placeOf(f));
+      rekey = true;
+    }
     if (!have) {
       actions.push({ kind: 'create', ...w });
       continue;
@@ -86,7 +98,7 @@ export function plan(features, issues, config = {}) {
       tests: standing(labelNames, 'tests:'),
     };
     const stateWrong = w.state && have.issue.state?.name !== w.state;
-    if (have.hash === w.hash && !stateWrong && before.spec === w.labels[1] && before.tests === w.labels[2]) {
+    if (!rekey && have.hash === w.hash && !stateWrong && before.spec === w.labels[1] && before.tests === w.labels[2]) {
       continue;
     }
     const changed = [];

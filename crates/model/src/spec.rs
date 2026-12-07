@@ -191,6 +191,30 @@ pub struct Expectation {
     pub approval: Option<Approval>,
     /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
     pub tags: Vec<String>,
+    /// `Id:` under it: a name that stays when the title changes or it moves. Its tests'
+    /// results are kept under it, and tools that track it elsewhere (a ticket) match on it.
+    pub stable_id: Option<String>,
+    /// The `Examples:` row it is a copy for.
+    pub row: Option<Row>,
+}
+
+/// One row of an `Examples:` table: which table (in [`Suite::tables`]), and its values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub table: usize,
+    pub values: Vec<String>,
+}
+
+/// An expectation written with `Examples:`, as written: the docs show its copies as one table.
+#[derive(Clone, Debug)]
+pub struct ExampleTable {
+    /// The `Examples:` line.
+    pub span: Span,
+    /// The title, its `<column>`s not filled in.
+    pub title: String,
+    pub description: Vec<String>,
+    pub steps: Vec<StepText>,
+    pub columns: Vec<String>,
 }
 
 impl Expectation {
@@ -285,6 +309,8 @@ pub struct Feature {
     pub approval: Option<Approval>,
     /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
     pub tags: Vec<String>,
+    /// `Id:` under it: see [`Expectation::stable_id`].
+    pub stable_id: Option<String>,
 }
 
 /// "As a tea drinker, I want …, so that …", told through one or more scenarios.
@@ -303,6 +329,8 @@ pub struct Story {
     pub approval: Option<Approval>,
     /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
     pub tags: Vec<String>,
+    /// `Id:` under it: see [`Expectation::stable_id`].
+    pub stable_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -359,6 +387,8 @@ pub struct Suite {
     pub allows: Vec<Allow>,
     /// `Owner:` lines: who looks after each part.
     pub owners: Vec<Owner>,
+    /// The expectations written with `Examples:`, as written (see [`Expectation::row`]).
+    pub tables: Vec<ExampleTable>,
     /// The invariants' ids, worked out the first time [`Suite::invariants`] is asked: it is asked
     /// at every step of every test. A suite's expectations don't change once it is loaded.
     #[doc(hidden)]
