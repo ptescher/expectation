@@ -3,11 +3,30 @@
 // how many times it ran, so two snapshots can be compared.
 
 /**
- * @typedef {{ counts: Map<string, number> }} Snapshot
- *   keys: `L|file|line`, `B|file|line|block|branch`, `F|file|name`
+ * @typedef {{ kind: 'L' | 'B' | 'F', file: string, line?: number, block?: string, arm?: string,
+ *             name?: string }} Item
+ *   What a key stands for, so a report can name it without taking the key apart.
+ * @typedef {{ counts: Map<string, number>, items: Map<string, Item> }} Snapshot
+ *   keys: `L|file|line`, `B|file|line|block|branch`, `F|file|name` (Istanbul: `F|file|id:name`)
  */
 
 const add = (m, key, n) => m.set(key, (m.get(key) ?? 0) + n);
+
+/** The key of an item: what two snapshots of the same source agree on. */
+export function keyOf(item) {
+  if (item.kind === 'L') return `L|${item.file}|${item.line}`;
+  if (item.kind === 'B') return `B|${item.file}|${item.line}|${item.block}|${item.arm}`;
+  return `F|${item.file}|${item.id !== undefined ? `${item.id}:` : ''}${item.name}`;
+}
+
+/** Count `n` for `item`, remembering what it is. */
+const count = (s, item, n) => {
+  const k = keyOf(item);
+  add(s.counts, k, n);
+  const known = s.items.get(k);
+  // A function's line can come from its FN line, after its FNDA.
+  if (!known || (known.line === undefined && item.line !== undefined)) s.items.set(k, item);
+};
 
 /**
  * A problem with a capture, in words that are safe to print in the manual. The manual shows
@@ -17,7 +36,7 @@ export class CoverageError extends Error {}
 
 /** An LCOV tracefile's text. Throws if it holds nothing of the kind. */
 export function parseLcov(text) {
-  const counts = new Map();
+  const s = { counts: new Map(), items: new Map() };
   let file = null;
   for (const raw of text.split(/\r?\n/)) {
     const l = raw.trim();
@@ -26,27 +45,29 @@ export function parseLcov(text) {
     else if (file === null) continue;
     else if (l.startsWith('DA:')) {
       const [line, hits] = l.slice(3).split(',');
-      if (/^\d+$/.test(line) && /^\d+$/.test(hits)) add(counts, `L|${file}|${line}`, Number(hits));
+      if (/^\d+$/.test(line) && /^\d+$/.test(hits)) count(s, { kind: 'L', file, line: Number(line) }, Number(hits));
     } else if (l.startsWith('BRDA:')) {
       const [line, block, branch, taken] = l.slice(5).split(',');
       if (line !== undefined && taken !== undefined) {
-        add(counts, `B|${file}|${line}|${block}|${branch}`, /^\d+$/.test(taken) ? Number(taken) : 0);
+        const item = { kind: 'B', file, line: Number(line) || 0, block, arm: branch };
+        count(s, item, /^\d+$/.test(taken) ? Number(taken) : 0);
       }
     } else if (l.startsWith('FN:')) {
-      const name = l.slice(3).split(',').slice(1).join(',');
-      if (name) add(counts, `F|${file}|${name}`, 0);
+      const [line, ...rest] = l.slice(3).split(',');
+      const name = rest.join(',');
+      if (name) count(s, { kind: 'F', file, name, ...(/^\d+$/.test(line) ? { line: Number(line) } : {}) }, 0);
     } else if (l.startsWith('FNDA:')) {
       const [hits, ...name] = l.slice(5).split(',');
-      if (/^\d+$/.test(hits) && name.length) add(counts, `F|${file}|${name.join(',')}`, Number(hits));
+      if (/^\d+$/.test(hits) && name.length) count(s, { kind: 'F', file, name: name.join(',') }, Number(hits));
     }
   }
-  if (!counts.size) throw new CoverageError('not LCOV data, or nothing was instrumented');
-  return { counts };
+  if (!s.counts.size) throw new CoverageError('not LCOV data, or nothing was instrumented');
+  return s;
 }
 
 /** Istanbul's coverage map (`coverage-final.json`) as parsed JSON. */
 export function parseIstanbul(json) {
-  const counts = new Map();
+  const s = { counts: new Map(), items: new Map() };
   if (!json || typeof json !== 'object' || Array.isArray(json)) throw new CoverageError('not an Istanbul coverage map');
   for (const [key, f] of Object.entries(json)) {
     if (!f || typeof f !== 'object' || !f.statementMap) continue;
@@ -58,18 +79,23 @@ export function parseIstanbul(json) {
       if (!Number.isInteger(line)) continue;
       lines.set(line, Math.max(lines.get(line) ?? 0, Number(f.s?.[id] ?? 0)));
     }
-    for (const [line, n] of lines) add(counts, `L|${file}|${line}`, n);
+    for (const [line, n] of lines) count(s, { kind: 'L', file, line }, n);
     for (const [id, taken] of Object.entries(f.b ?? {})) {
       const line = f.branchMap?.[id]?.line ?? f.branchMap?.[id]?.loc?.start?.line ?? 0;
-      (Array.isArray(taken) ? taken : []).forEach((n, i) => add(counts, `B|${file}|${line}|${id}|${i}`, Number(n) || 0));
+      (Array.isArray(taken) ? taken : []).forEach((n, i) =>
+        count(s, { kind: 'B', file, line, block: id, arm: String(i) }, Number(n) || 0),
+      );
     }
     for (const [id, n] of Object.entries(f.f ?? {})) {
       // By id: two functions can share a name.
-      add(counts, `F|${file}|${id}:${f.fnMap?.[id]?.name ?? ''}`, Number(n) || 0);
+      const fn = f.fnMap?.[id];
+      const line = fn?.decl?.start?.line ?? fn?.loc?.start?.line ?? fn?.line;
+      const item = { kind: 'F', file, id, name: fn?.name ?? '', ...(Number.isInteger(line) ? { line } : {}) };
+      count(s, item, Number(n) || 0);
     }
   }
-  if (!counts.size) throw new CoverageError('no statements in the Istanbul coverage map');
-  return { counts };
+  if (!s.counts.size) throw new CoverageError('no statements in the Istanbul coverage map');
+  return s;
 }
 
 /**
@@ -85,6 +111,16 @@ export function coverageKind(path, mediaType = '') {
   if (/istanbul/.test(mediaType) || name.endsWith('.istanbul.json')) return { kind: 'istanbul', sure: true };
   if (/(^|[/-])coverage(-final)?\.json$/.test(name)) return { kind: 'istanbul', sure: false };
   return null;
+}
+
+/**
+ * A file that lists the source (a zero-hit baseline, as `nyc` or `c8 --all` writes one), whichever
+ * format it is in: by its name if that says, else JSON is Istanbul and anything else LCOV.
+ */
+export function parseInventory(name, text) {
+  const k = coverageKind(name);
+  if (k) return parseCoverage(k.kind, text);
+  return parseCoverage(/^\s*\{/.test(text) ? 'istanbul' : 'lcov', text);
 }
 
 /** The snapshot in `text`, whichever format `kind` says it is. */
@@ -106,7 +142,9 @@ export function parseCoverage(kind, text) {
 export function merge(a, b) {
   const counts = new Map(a.counts);
   for (const [k, n] of b.counts) counts.set(k, Math.max(counts.get(k) ?? 0, n));
-  return { counts };
+  const items = new Map(a.items ?? []);
+  for (const [k, item] of b.items ?? []) if (!items.has(k) || items.get(k).line === undefined) items.set(k, item);
+  return { counts, items };
 }
 
 /** Hit and found for lines, branches and functions. */

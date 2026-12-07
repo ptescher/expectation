@@ -46,8 +46,18 @@ test('coverage handed over by an app shows on the test page, apart from its resu
   assert.equal(code, 0, out);
 
   const results = path.join(docs, 'results/app.tsv');
-  const written = main(['--results', results, '--attachments', keep, '--revision', 'abc1234', '--scope', 'src/**', '--report-url', 'https://cov.example/{run}/{slug}/'], () => {});
+  // A baseline of all the source: gate.js, and a module the app never loads.
+  const baseline = path.join(work, 'baseline.lcov');
+  fs.writeFileSync(baseline, `SF:src/gate.js\n${[1, 2, 3, 4, 5].map((l) => `DA:${l},0`).join('\n')}\nend_of_record\nSF:src/unused.js\nDA:1,0\nend_of_record\n`);
+  const gapsFile = path.join(work, 'gaps.json');
+  const written = main(['--results', results, '--attachments', keep, '--revision', 'abc1234', '--scope', 'src/**', '--report-url', 'https://cov.example/{run}/{slug}/',
+    '--gaps', gapsFile, '--inventory', baseline], () => {});
   assert.equal(written, path.join(docs, 'results/app.code.tsv'));
+  const gaps = JSON.parse(fs.readFileSync(gapsFile, 'utf8'));
+  assert.equal(gaps.evidence.complete, true, JSON.stringify(gaps.evidence));
+  // The tests never run gate.js's last line, and never load unused.js: both are named, and both count.
+  assert.deepEqual(gaps.files.map((f) => [f.path, f.status, f.lines.uncovered]), [['src/gate.js', 'gaps', [5]], ['src/unused.js', 'not-loaded', [1]]]);
+  assert.deepEqual(gaps.totals.lines, { hit: 4, found: 6 });
 
   const made = spawnSync(cli, ['docs', fixture, docs], { encoding: 'utf8' });
   assert.equal(made.status, 0, made.stderr);

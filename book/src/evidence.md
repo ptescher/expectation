@@ -176,6 +176,23 @@ What the section claims is limited on purpose:
 - **It counts for its own run and test.** Like contract evidence, a capture is shown only with
   the run it came from and a test that hasn't changed since.
 
+### Finding what never ran
+
+A test page's totals count only the files its captures name, so a module that never loaded can't
+appear in them. For automation that looks for the next thing to cover, the extension also writes
+a JSON gap report against a list of all the source: give it a zero-hit baseline of the same
+revision and instrumentation as `--inventory` (`c8 --all` and nyc's `all` write one) and ask for
+`--gaps gaps.json`. For each file in the inventory it lists the lines, branch arms and functions
+that never ran, with the run's revision, scope and platform, so a consumer can tell which
+reports compare. Every file in the inventory counts toward the totals, even one no capture has.
+
+Missing is still not uncovered: what didn't run is called `uncovered` only where every step was
+captured and every run was against the same revision, and `unobserved` anywhere else, with the
+captures that were missing listed by run, test and step. The report is observational, like the
+rest: a threshold is for the consumer to impose. See the extension's
+[README](https://github.com/ptescher/expectation/tree/main/extensions/code-coverage#gaps-for-automation)
+for the format.
+
 Code coverage files are read the same way as the others: tab-separated, a few hundred characters
 a field, 16 MiB at most, and the report link must be an `http` or `https` address. The format is
 described at the top of
