@@ -32,7 +32,7 @@ pub use report::{
     StepResult, Verdict, Window, fingerprint, load_results, load_results_for, now_ms,
     platform_shots, results_file, screenshots_named,
 };
-pub use select::{Selection, all_tags, plan_tags};
+pub use select::{Selection, all_tags, plan_owner, plan_tags};
 pub use status::{Rollup, rollup, status_json};
 
 #[cfg(test)]

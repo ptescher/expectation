@@ -176,7 +176,7 @@ screenshot "$1"'` takes screenshots from outside, for apps that don't take their
 `--screenshot-store DIR` keeps screenshots by content in `DIR` and builds the docs from there
 (see [Screenshots in large projects](manual.md#screenshots-in-large-projects)).
 
-`--section NAME`, `--tag TAG`, `--skip-tag TAG` and `--grep TEXT` run some of the tests (see
+`--section NAME`, `--tag TAG`, `--skip-tag TAG`, `--grep TEXT` and `--owner OWNER` run some of the tests (see
 [Running some of the tests](language.md#running-some-of-the-tests)). Each may be given more
 than once; the others are not run, and with `--docs` the results this runner saved for them
 before are kept.

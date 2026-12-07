@@ -7,6 +7,7 @@
 //!                 [--no-state-pictures] [--no-shared-starts]
 //!                 [--app-revision REV] [--data-mode MODE] [--fixture NAME]
 //!                 [--section NAME]... [--tag TAG]... [--skip-tag TAG]... [--grep TEXT]...
+//!                 [--owner OWNER]...
 //! ```
 //!
 //! It listens, waits for the app to say hello, runs every story and a generated test for each
@@ -27,9 +28,9 @@
 //! the fixture's name): they are saved with the results and shown in the manual, which is
 //! written for the same, so results other runs saved for another build are labelled as such.
 //! Nothing is read from the environment; say only what may be published.
-//! `--section`, `--tag`, `--skip-tag` and `--grep` run some of the tests: those in a section
-//! (by name, slug or directory), with a tag (`Tags:` in the suite), or whose titles have the
-//! text in them; `--skip-tag` leaves out tests with a tag. Each may be given more than once,
+//! `--section`, `--tag`, `--skip-tag`, `--grep` and `--owner` run some of the tests: those in a
+//! section (by name, slug or directory), with a tag (`Tags:` in the suite), whose titles have
+//! the text in them, or that a team owns (`Owner:`); `--skip-tag` leaves out tests with a tag. Each may be given more than once,
 //! and each kind narrows the run. The others are not run, and the results this runner saved for
 //! them before are kept. `--strict` is about the tests that were chosen.
 //! Exits 1 if anything failed. Tests that aren't supported yet, are pending or didn't run don't
@@ -47,7 +48,8 @@ use std::time::Duration;
 const USAGE: &str = "usage: expectation-run <suite-dir> [--platform NAME] [--addr HOST:PORT] [--wait SECONDS] \
                      [--command-timeout SECONDS] \
                      [--stylesheet CSS] [--reader] [--state-shot-ratio W:H] [--docs DIR] [--runner NAME] [--settle MS] [--screenshot-cmd COMMAND] [--attachments DIR] [--screenshot-store DIR] [--strict[=all]] [--no-state-pictures] [--no-shared-starts] [--app-revision REV] [--data-mode MODE] [--fixture NAME] \
-                     [--section NAME]... [--tag TAG]... [--skip-tag TAG]... [--grep TEXT]...";
+                     [--section NAME]... [--tag TAG]... [--skip-tag TAG]... [--grep TEXT]...
+                     [--owner OWNER]...";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -129,6 +131,7 @@ fn main() {
             "--tag" => selection.tags.push(value()),
             "--skip-tag" => selection.skip_tags.push(value()),
             "--grep" => selection.titles.push(value()),
+            "--owner" => selection.owners.push(value()),
             "--runner" => runner = Some(value()),
             "--settle" => {
                 settle = value()

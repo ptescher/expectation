@@ -246,6 +246,34 @@ Text before the first step is the expectation's description. A line there that s
 `Given`, `When`, `Then`, `And` or `But` is a step, so start description sentences with another
 word.
 
+### The same rule for several values
+
+When one rule holds for several values, write it once with an `Examples:` table at the end,
+and put a column's name in angle brackets where its value goes:
+
+```gherkin
+Feature: Prices
+  Expectation: The <plan> plan's price
+    Given the plan is <plan>
+    When the user opens checkout
+    Then the price is <price>
+    Examples:
+      | plan  | price |
+      | pro   | high  |
+      | team  | high  |
+```
+
+- It is one expectation for each row: «The pro plan's price» and «The team plan's price». Each
+  is checked, tested and documented as if it were written out, and each is where its row is,
+  so a problem with one points at its row.
+- A title with a `<column>` in it is filled in. Otherwise the row's values follow it in
+  brackets: «Checking out keeps the plan (pro)».
+- The table is the last thing in its Expectation. Its first row names the columns; each row
+  after it is an example, with a value for every column (`\|` for a `|` inside a value).
+- A `<name>` that isn't a column is an error, and so is a row of the wrong length. A column
+  nothing uses is a warning, since it changes nothing.
+- A Story can end with `Examples:` too, and is then one story for each row, scenarios and all.
+
 ### Exceptions
 
 `Overrides: <name>` makes an expectation an exception to another: where both apply, this one
@@ -414,7 +442,9 @@ expectation plan expectations --coverage --list --tag smoke   # what that would 
   (text in the title) each narrow the run, and may be given more than once: a test is run if
   it is in one of the sections, *and* has one of the tags, *and* its title has one of the texts.
   `--skip-tag` leaves out a test with that tag whatever chose it.
-- A section or tag the suite doesn't have is an error, so a misspelt one doesn't run nothing.
+- `--owner` runs what a team owns (see [Who owns what](#who-owns-what)).
+- A section, tag or owner the suite doesn't have is an error, so a misspelt one doesn't run
+  nothing.
 - The tests that aren't chosen are reported as not run. With `--docs`, the results the runner
   saved for them before are kept, so the manual still shows the rest. `--strict` is about the
   tests that were chosen.
@@ -447,6 +477,35 @@ Feature: Keyboard shortcuts
   it was for, and a misspelled code doesn't go unnoticed.
 - The command can let a code go everywhere for one run: `expectation check --allow untested`.
 
+## Who owns what
+
+In a suite many teams write in, `Owner:` says who looks after each part, so a failure or a
+warning goes to the people who can fix it:
+
+```gherkin
+Suite: Shop
+  Owner: @web-platform              # everything nobody else owns
+
+Section: Checkout
+  Owner: @checkout                  # this directory, and every one under it
+
+Feature: Paying by card
+  Expectation: 3-D Secure
+    Owner: @payments, @checkout     # this expectation alone
+```
+
+- It goes where `Allow:` does, and reaches as far: under `Suite:` or `Section:` the directory
+  and those under it, under a `Feature:` the feature and its expectations, under an
+  `Expectation:` or `Story:` that one. The nearest owns: an expectation's own `Owner:` over its
+  feature's, a feature's over its section's.
+- It names one or more owners, separated by commas, as your team writes them (a GitHub team,
+  an email, a channel). Choosing by owner ignores a leading `@` and case.
+- `expectation check --owner @checkout` reports only what `@checkout` owns, and counts the rest.
+  Each problem `check` reports says who owns it (`owned by @checkout`; `"owner"` in JSON).
+- `expectation-run --owner @checkout` and `expectation plan --owner @checkout` choose the tests
+  it owns: a story's owner, or the owner of the expectation a generated test was made for.
+- `expectation status` gives each feature, expectation and story its `owner`.
+
 ## Every keyword
 
 | Line | Goes | Says |
@@ -457,6 +516,7 @@ Feature: Keyboard shortcuts
 | `Vocabulary:` | top level | Starts a block of declarations. |
 | `Scopes: sections` | in a Vocabulary block in the top directory | Words declared in a top-level section belong to it. |
 | `Platform: <a> \| <b> \| …` | in a Vocabulary block | The platforms; the first is the default. |
+| `Platform group: <name> = <a> \| <b> \| …` | in a Vocabulary block | A name for several platforms, usable wherever one is. |
 | `About: <platform>: <text>` | in a Vocabulary block | What a platform is, for the manual's version menu. |
 | `State: <subject> is <values>` | in a Vocabulary block | A state. Can't be tagged. |
 | `Set: …`, `Shows: …` | under a `State:` | How to change it, and what the reader sees. `Set[P]:`, `Shows[P]:` for platform P. |
@@ -475,6 +535,8 @@ Feature: Keyboard shortcuts
 | `On: <a>, <b>, …` | right under a Section, Feature, Expectation or Story | Only about these platforms. |
 | `Tags: <tag>, …` | right under a Suite, Section, Feature, Expectation or Story | Labels for choosing tests to run. |
 | `Allow: <code>, …` | right under a Suite, Section, Feature, Expectation or Story | Warnings with these codes aren't reported there. |
+| `Owner: <owner>, …` | right under a Suite, Section, Feature, Expectation or Story, once | Who looks after it. |
+| `Examples:` and a table | at the end of an Expectation or Story | One copy for each row, with each `<column>` filled in. |
 | `Story: <name>` | top level | A tutorial: narrative, introduction and scenarios. |
 | `Scenario: <name>` | in a Story | One path through it. |
 | `Term: <name>` | top level | A glossary entry; the text under it defines it. |

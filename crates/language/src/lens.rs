@@ -17,6 +17,9 @@
 //!   On: desktop                       # this one is not about iOS at all
 //! ```
 //!
+//! A `Platform group: mobile = iOS | android` names several platforms at once: `On: mobile`,
+//! `Say[mobile]:`. A line tagged for a platform itself beats one tagged for a group it is in.
+//!
 //! [`apply`] reads the suite *for one platform*: variants for it replace the plain lines they
 //! differ from, other platforms' variants are dropped, and what is `On:` elsewhere is left out.
 //! Everything after (resolving, checking, planning, running, docs) sees an ordinary suite.
@@ -38,7 +41,44 @@ pub fn apply(
         }
     }
     let list = platforms.join(", ");
+    // Groups: each name once, not a platform's, of platforms the suite has.
+    let mut groups: Vec<(String, Vec<String>)> = vec![];
+    for g in files.iter().flat_map(|f| &f.platform_groups) {
+        if platforms.contains(&g.name) || groups.iter().any(|(n, _)| *n == g.name) {
+            diags.push(
+                Diagnostic::error(
+                    "unknown-platform",
+                    format!("`{}` already names a platform or group", g.name),
+                )
+                .at(&g.span, ""),
+            );
+            continue;
+        }
+        let unknown: Vec<&String> = g
+            .members
+            .iter()
+            .filter(|m| !platforms.contains(m))
+            .collect();
+        if g.members.is_empty() || !unknown.is_empty() {
+            diags.push(
+                Diagnostic::error(
+                    "unknown-platform",
+                    match unknown.first() {
+                        Some(m) => format!("no platform called `{m}`"),
+                        None => format!("the group `{}` has no platforms", g.name),
+                    },
+                )
+                .at(&g.span, "")
+                .help(format!("the platforms are {list}")),
+            );
+            continue;
+        }
+        groups.push((g.name.clone(), g.members.clone()));
+    }
     let known = |name: &str, span: &Span, tag: bool, diags: &mut Vec<Diagnostic>| -> bool {
+        if groups.iter().any(|(g, _)| g == name) {
+            return true;
+        }
         if platforms.is_empty() {
             diags.push(
                 Diagnostic::error(
@@ -53,7 +93,12 @@ pub fn apply(
             diags.push(
                 Diagnostic::error("unknown-platform", format!("no platform called `{name}`"))
                     .at(span, "")
-                    .help(format!("the platforms are {list}")),
+                    .help(if groups.is_empty() {
+                        format!("the platforms are {list}")
+                    } else {
+                        let names: Vec<&str> = groups.iter().map(|(g, _)| g.as_str()).collect();
+                        format!("the platforms are {list}; the groups {}", names.join(", "))
+                    }),
             );
             false
         } else if tag && name == platforms[0] {
@@ -128,18 +173,46 @@ pub fn apply(
         None => platforms[0].clone(),
     };
     let other = current != platforms[0];
+    // How nearly a tag is about this platform: 2 it is (but the default's lines are plain), 1
+    // a group it is in, 0 not at all.
+    let rank = |tag: &str| -> u8 {
+        if tag == current {
+            if other { 2 } else { 0 }
+        } else if groups.iter().any(|(g, m)| g == tag && m.contains(&current)) {
+            1
+        } else {
+            0
+        }
+    };
+    let covers = |name: &str| name == current || rank(name) == 1;
     let here = |on: &Option<Vec<(String, Span)>>| {
         on.as_ref()
-            .is_none_or(|on| on.iter().any(|(p, _)| *p == current))
+            .is_none_or(|on| on.iter().any(|(p, _)| covers(p)))
+    };
+    // The variant for this platform: its own, else its group's; the last written of those.
+    let pick = |vs: &[Variant], shows: bool| -> Option<(String, Span)> {
+        let best = vs
+            .iter()
+            .filter(|v| v.shows == shows)
+            .map(|v| rank(&v.platform))
+            .max()
+            .filter(|r| *r > 0)?;
+        vs.iter()
+            .rev()
+            .find(|v| v.shows == shows && rank(&v.platform) == best)
+            .map(|v| (v.text.clone(), v.span.clone()))
     };
 
-    // Phrases: the platform's own version replaces the plain one of the same name.
-    let own: Vec<String> = files
-        .iter()
-        .flat_map(|f| &f.phrases)
-        .filter(|p| p.platform.as_ref().is_some_and(|(t, _)| *t == current))
-        .map(|p| p.name.clone())
-        .collect();
+    // Phrases: the platform's own version replaces its group's, which replaces the plain one.
+    let mut best: Vec<(String, u8)> = vec![];
+    for p in files.iter().flat_map(|f| &f.phrases) {
+        let r = p.platform.as_ref().map_or(0, |(t, _)| rank(t));
+        match best.iter_mut().find(|(n, _)| *n == p.name) {
+            Some((_, b)) => *b = (*b).max(r),
+            None => best.push((p.name.clone(), r)),
+        }
+    }
+    let best_of = |name: &str| best.iter().find(|(n, _)| n == name).map_or(0, |b| b.1);
     // A section is a directory: an `On:` under its `Section:` is about every file in it.
     let left_out: Vec<String> = files
         .iter()
@@ -154,48 +227,40 @@ pub fn apply(
     let mut left_out_names: Vec<String> = vec![];
     for f in files.iter_mut() {
         if let Some(sec) = &mut f.section {
-            if other
-                && let Some(v) = sec
-                    .launch_variants
-                    .iter()
-                    .rev()
-                    .find(|v| v.platform == current)
-            {
-                sec.launch = Some((v.text.clone(), v.span.clone()));
+            if let Some(l) = pick(&sec.launch_variants, false) {
+                sec.launch = Some(l);
             }
             sec.launch_variants.clear();
         }
-        f.phrases.retain(|p| match &p.platform {
-            Some((t, _)) => *t == current,
-            None => !own.contains(&p.name),
+        f.phrases.retain(|p| {
+            let r = p.platform.as_ref().map_or(0, |(t, _)| rank(t));
+            (p.platform.is_none() || r > 0) && r == best_of(&p.name)
         });
         for p in &mut f.phrases {
-            if other && let Some(v) = p.variants.iter().rev().find(|v| v.platform == current) {
-                p.say = Some((v.text.clone(), v.span.clone()));
+            if let Some(say) = pick(&p.variants, false) {
+                p.say = Some(say);
             }
             p.variants.clear();
         }
         for d in f.states.iter_mut().chain(f.events.iter_mut()) {
-            if other {
-                if let Some(v) = d
+            if let Some(say) = pick(&d.variants, false) {
+                d.say = Some(say);
+            }
+            // A state's `Shows:` lines for this platform replace all of its plain ones.
+            let best = d
+                .variants
+                .iter()
+                .filter(|v| v.shows)
+                .map(|v| rank(&v.platform))
+                .max()
+                .unwrap_or(0);
+            if best > 0 {
+                d.shows = d
                     .variants
                     .iter()
-                    .rev()
-                    .find(|v| v.platform == current && !v.shows)
-                {
-                    d.say = Some((v.text.clone(), v.span.clone()));
-                }
-                let shows: Vec<_> = d
-                    .variants
-                    .iter()
-                    .filter(|v| v.platform == current && v.shows)
+                    .filter(|v| v.shows && rank(&v.platform) == best)
+                    .map(|v| (v.text.clone(), v.span.clone()))
                     .collect();
-                if !shows.is_empty() {
-                    d.shows = shows
-                        .iter()
-                        .map(|v| (v.text.clone(), v.span.clone()))
-                        .collect();
-                }
             }
             d.variants.clear();
         }

@@ -17,11 +17,12 @@ usage: expectation <command> <suite-dir> [options]
 commands:
   init  [dir]               write a starter suite to <dir> (default: expectations) that checks
                             clean, to edit into your own; refuses a directory that has a suite
-  check <dir> [--allow <codes>]... [--strict] [--format text|json|github]
+  check <dir> [--allow <codes>]... [--strict] [--format text|json|github] [--owner <owner>]...
                             check the vocabulary, conflicts, overrides and stories, as every
                             platform reads the suite (each problem once); --allow lets warnings
                             with these codes go, --strict fails on warnings too, --format json
-                            or github prints them for tools or as pull-request annotations
+                            or github prints them for tools or as pull-request annotations,
+                            --owner reports only what those owners own (`Owner:`)
   graph <dir> [--dot]       print the flow DAG as Mermaid, or Graphviz DOT
   states <dir> [--by <states>] [--dot]
                             print the map of the app's states and the moves between them, as
@@ -29,10 +30,11 @@ commands:
                             tell them apart, comma separated (default: every enumerated one)
   plan  <dir> [--coverage] [--state-pictures] [--list]
         [--section <name|dir>]... [--tag <tag>]... [--skip-tag <tag>]... [--grep <text>]...
+        [--owner <owner>]...
                             print the acceptance tests the stories compile to
                             (--coverage adds generated tests for untested expectations,
                             --state-pictures the ones that visit a state for the state map's
-                            picture of it); --list prints just their titles and tags; the
+                            picture of it); --list prints just their titles, tags and owners; the
                             others choose tests as expectation-run does
   status <dir> <out-dir> [--results <dir>]
                             print as JSON where every feature and story stands: approved or
@@ -212,6 +214,10 @@ pub fn main() {
     while let Some(v) = take("--grep") {
         titles.push(v);
     }
+    let mut owners = vec![];
+    while let Some(v) = take("--owner") {
+        owners.push(v);
+    }
     // `--allow` may be given more than once, and takes codes separated by commas.
     let mut check_allow = vec![];
     while let Some(v) = take("--allow") {
@@ -249,6 +255,7 @@ pub fn main() {
                     allow: check_allow,
                     strict: flag("--strict"),
                     format: check_format,
+                    owners: owners.clone(),
                 },
             );
         }
@@ -300,6 +307,7 @@ pub fn main() {
                 tags: tags.clone(),
                 skip_tags: skip_tags.clone(),
                 titles: titles.clone(),
+                owners: owners.clone(),
             };
             let chosen = selection.choose(&c.suite, &c.plans).unwrap_or_else(|e| {
                 eprintln!("error: {e}");
@@ -308,11 +316,14 @@ pub fn main() {
             if flag("--list") {
                 for (p, _) in c.plans.iter().zip(&chosen).filter(|(_, k)| **k) {
                     let tags = expectation_story::plan_tags(&c.suite, p);
-                    if tags.is_empty() {
-                        println!("{}", p.title);
-                    } else {
-                        println!("{}  [{}]", p.title, tags.join(", "));
+                    let mut line = p.title.clone();
+                    if !tags.is_empty() {
+                        line += &format!("  [{}]", tags.join(", "));
                     }
+                    if let Some(o) = expectation_story::plan_owner(&c.suite, p) {
+                        line += &format!("  {}", o.names.join(", "));
+                    }
+                    println!("{line}");
                 }
             } else {
                 for (p, _) in c.plans.iter().zip(&chosen).filter(|(_, k)| **k) {
@@ -680,6 +691,8 @@ struct CheckOptions {
     /// `--strict`: a warning fails the check too.
     strict: bool,
     format: Format,
+    /// `--owner`: only what these own (`Owner:` in the suite).
+    owners: Vec<String>,
 }
 
 /// One diagnostic as `check` reports it: once, with the platforms it came up on.
@@ -696,10 +709,35 @@ fn check(dir: &str, o: &CheckOptions) {
         Ok((c, _)) => c.suite.platforms.clone(),
         Err(unread) => unread.0.platforms.clone(),
     };
-    let allows = match first.as_ref().unwrap() {
-        Ok((c, _)) => c.suite.allows.clone(),
-        Err(unread) => unread.0.allows.clone(),
+    let (allows, owners) = match first.as_ref().unwrap() {
+        Ok((c, _)) => (c.suite.allows.clone(), c.suite.owners.clone()),
+        Err(unread) => (unread.0.allows.clone(), unread.0.owners.clone()),
     };
+    // Who owns where a diagnostic is: the nearest `Owner:`.
+    let owned = expectation_model::Suite {
+        owners,
+        ..Default::default()
+    };
+    let owner_of = |d: &Diagnostic| {
+        d.labels
+            .first()
+            .and_then(|l| owned.owner_at(&l.span))
+            .map(|o| o.names.clone())
+    };
+    for want in &o.owners {
+        if !owned.owners.iter().any(|x| x.is(want)) {
+            let all = owned.all_owners();
+            if all.is_empty() {
+                eprintln!("error: no owner `{want}`: nothing in the suite has `Owner:`");
+            } else {
+                eprintln!(
+                    "error: no owner `{want}` in the suite; it has {}",
+                    all.join(", ")
+                );
+            }
+            exit(2);
+        }
+    }
     let readings: Vec<Option<String>> = std::iter::once(None)
         .chain(declared.iter().skip(1).cloned().map(Some))
         .collect();
@@ -783,16 +821,35 @@ fn check(dir: &str, o: &CheckOptions) {
         }
     }
     let all = readings.len();
-    let diagnostics: Vec<Diagnostic> = found
+    // With `--owner`, what others own is left out, and only counted.
+    let mut elsewhere = 0;
+    let diagnostics: Vec<(Diagnostic, Option<Vec<String>>)> = found
         .into_iter()
-        .map(|f| {
+        .filter_map(|f| {
             let mut d = f.diagnostic;
             if all > 1 && f.platforms.len() < all {
                 d.notes.push(format!("on {} only", f.platforms.join(", ")));
             }
-            d
+            let owner = owner_of(&d);
+            let mine = o.owners.is_empty()
+                || owner.as_ref().is_some_and(|names| {
+                    o.owners.iter().any(|w| {
+                        let bare = |n: &str| n.trim_start_matches('@').to_lowercase();
+                        names.iter().any(|n| bare(n) == bare(w))
+                    })
+                });
+            if !mine {
+                elsewhere += 1;
+                return None;
+            }
+            if let Some(names) = &owner {
+                d.notes.push(format!("owned by {}", names.join(", ")));
+            }
+            Some((d, owner))
         })
         .collect();
+    let (diagnostics, owner_list): (Vec<Diagnostic>, Vec<Option<Vec<String>>>) =
+        diagnostics.into_iter().unzip();
     let errors = diagnostics.iter().filter(|d| d.is_error()).count();
     let warnings = diagnostics
         .iter()
@@ -806,6 +863,9 @@ fn check(dir: &str, o: &CheckOptions) {
             for s in &summaries {
                 println!("{}", s.line);
             }
+            if elsewhere > 0 {
+                println!("{elsewhere} more for other owners, left out");
+            }
         }
         Format::Github => {
             for d in &diagnostics {
@@ -816,12 +876,26 @@ fn check(dir: &str, o: &CheckOptions) {
             }
         }
         Format::Json => {
-            let mut sorted: Vec<&Diagnostic> = diagnostics.iter().collect();
-            sorted.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-            let items: Vec<String> = sorted.iter().map(|d| d.json(&[])).collect();
+            let mut sorted: Vec<(&Diagnostic, &Option<Vec<String>>)> =
+                diagnostics.iter().zip(&owner_list).collect();
+            sorted.sort_by(|a, b| a.0.sort_key().cmp(&b.0.sort_key()));
+            let items: Vec<String> = sorted
+                .iter()
+                .map(|(d, owner)| match owner {
+                    Some(names) => d.json(&[format!(
+                        "\"owner\": [{}]",
+                        names
+                            .iter()
+                            .map(|n| json_string(n))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )]),
+                    None => d.json(&[]),
+                })
+                .collect();
             let sums: Vec<String> = summaries.iter().map(|s| s.json.clone()).collect();
             println!(
-                "{{\"errors\": {errors}, \"warnings\": {warnings}, \"complete\": {complete}, \"platforms\": [{}], \"diagnostics\": [{}], \"suites\": [{}]}}",
+                "{{\"errors\": {errors}, \"warnings\": {warnings}, \"elsewhere\": {elsewhere}, \"complete\": {complete}, \"platforms\": [{}], \"diagnostics\": [{}], \"suites\": [{}]}}",
                 readings
                     .iter()
                     .map(|p| json_string(&label(p)))

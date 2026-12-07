@@ -3,7 +3,7 @@
 //! tagged `smoke`, and a team runs its own section.
 
 use crate::plan::{Origin, Plan};
-use expectation_model::{SectionId, Suite, Tagged};
+use expectation_model::{Owner, SectionId, Suite, Tagged};
 
 /// Which tests to run. Empty, it chooses every one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub struct Selection {
     pub skip_tags: Vec<String>,
     /// A test whose title has any of these in it, ignoring case, is chosen.
     pub titles: Vec<String>,
+    /// A test owned by any of these (`Owner:` in the suite; the `@` may be left out) is chosen.
+    pub owners: Vec<String>,
 }
 
 impl Selection {
@@ -25,12 +27,14 @@ impl Selection {
             && self.tags.is_empty()
             && self.skip_tags.is_empty()
             && self.titles.is_empty()
+            && self.owners.is_empty()
     }
 
     /// For each plan, whether it is chosen. Every kind of thing named must narrow it (a test in
-    /// one of the sections, *and* with one of the tags, *and* with one of the titles), and a tag
-    /// to skip leaves a test out. A section or tag the suite doesn't have is an error, so a
-    /// misspelt one doesn't quietly choose nothing.
+    /// one of the sections, *and* with one of the tags, *and* with one of the titles, *and*
+    /// owned by one of the owners), and a tag
+    /// to skip leaves a test out. A section, tag or owner the suite doesn't have is an error,
+    /// so a misspelt one doesn't quietly choose nothing.
     pub fn choose(&self, suite: &Suite, plans: &[Plan]) -> Result<Vec<bool>, String> {
         let mut sections: Vec<SectionId> = vec![];
         for s in &self.sections {
@@ -52,6 +56,18 @@ impl Selection {
                 });
             }
         }
+        let owners = suite.all_owners();
+        for o in &self.owners {
+            let bare = |n: &str| n.trim_start_matches('@').to_lowercase();
+            if !owners.iter().any(|n| bare(n) == bare(o)) {
+                return Err(if owners.is_empty() {
+                    format!("no owner `{o}`: nothing in the suite has `Owner:`")
+                } else {
+                    let some: Vec<&str> = owners.iter().take(12).copied().collect();
+                    format!("no owner `{o}` in the suite; it has {}", some.join(", "))
+                });
+            }
+        }
         let titles: Vec<String> = self.titles.iter().map(|t| t.to_lowercase()).collect();
         Ok(plans
             .iter()
@@ -63,6 +79,9 @@ impl Selection {
                         || titles
                             .iter()
                             .any(|t| p.title.to_lowercase().contains(t.as_str())))
+                    && (self.owners.is_empty()
+                        || plan_owner(suite, p)
+                            .is_some_and(|o| self.owners.iter().any(|n| o.is(n))))
                     && !skip.iter().any(|t| mine.contains(t))
             })
             .collect())
@@ -77,6 +96,17 @@ pub fn plan_tags(suite: &Suite, plan: &Plan) -> Vec<String> {
         Origin::Coverage { target } => suite.tags_of(Tagged::Expectation(target)),
         Origin::Reaching { section } => suite.tags_of(Tagged::Section(section)),
     }
+}
+
+/// Who owns a test: the nearest `Owner:` to its story, or to the expectation it was made for,
+/// or to the section it visits.
+pub fn plan_owner<'a>(suite: &'a Suite, plan: &Plan) -> Option<&'a Owner> {
+    let at = match plan.origin {
+        Origin::Story { story, .. } => &suite.story(story).span,
+        Origin::Coverage { target } => &suite.exp(target).span,
+        Origin::Reaching { section } => suite.section(section).span.as_ref()?,
+    };
+    suite.owner_at(at)
 }
 
 /// Every tag the suite uses anywhere, sorted.

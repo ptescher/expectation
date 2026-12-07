@@ -39,6 +39,31 @@ Section: Drawing
 - Tag only the platforms that differ from the default. Tagging the default is an error
   (`default-platform`), and so is a name that isn't declared (`unknown-platform`).
 
+## Groups of platforms
+
+With more than two platforms, several often behave alike. `Platform group:` names them, and the
+name goes wherever a platform's does:
+
+```gherkin
+Vocabulary:
+  Platform: web | iOS | android
+  Platform group: mobile = iOS | android
+
+  Event: the user unlocks the door
+    Say: click UNLOCK
+    Say[mobile]: tap UNLOCK
+    # Android's own line beats its group's:
+    Say[android]: press UNLOCK
+
+Feature: Haptics
+  On: mobile
+```
+
+- A line tagged for a platform beats one tagged for a group it is in, which beats the plain
+  line. Of two groups, the line written last wins.
+- A group can hold the default platform, and its lines then apply there too.
+- A group's name can't be a platform's or another group's, and its platforms must be declared.
+
 ## Checking, running and docs
 
 `expectation check` checks the suite as each platform reads it, and every one must check

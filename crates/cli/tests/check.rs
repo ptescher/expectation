@@ -148,3 +148,29 @@ fn json_and_github_output() {
         Some(2)
     );
 }
+
+#[test]
+fn a_team_checks_what_it_owns() {
+    let root = ROOT.replace("Suite: Door\n", "Suite: Door\n  Owner: @platform\n");
+    let door = DOOR.replace(
+        "  Expectation: Locking on iOS\n",
+        "  Expectation: Locking on iOS\n    Owner: @ios-team\n",
+    );
+    let dir = suite("owner", &[("root.expect", &root), ("door.expect", &door)]);
+    let path = dir.to_str().unwrap();
+    let t = text(&run(&["check", path, "--owner", "ios-team"]));
+    assert!(t.contains("«Locking on iOS»"), "{t}");
+    assert!(t.contains("owned by @ios-team"), "{t}");
+    assert!(!t.contains("«Unlocking»"), "{t}");
+    assert!(t.contains("more for other owners, left out"), "{t}");
+
+    let out = run(&["check", path, "--format", "json"]);
+    let json = String::from_utf8_lossy(&out.stdout);
+    assert!(json.contains("\"owner\": [\"@platform\"]"), "{json}");
+    assert!(json.contains("\"owner\": [\"@ios-team\"]"), "{json}");
+
+    assert_eq!(
+        run(&["check", path, "--owner", "@nobody"]).status.code(),
+        Some(2)
+    );
+}

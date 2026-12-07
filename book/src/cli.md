@@ -70,12 +70,16 @@ Exits 1 if there are errors, so it can run in CI.
   `Allow:` lines do the same where they apply (see
   [Warnings a team lives with](language.md#warnings-a-team-lives-with)).
 - `--strict` exits 1 on warnings too, once those are let go.
-- `--format json` prints one JSON object on stdout: `errors`, `warnings`, `complete` (false if a
+- `--format json` prints one JSON object on stdout: `errors`, `warnings`, `elsewhere`, `complete` (false if a
   platform's reading had errors, so later checks didn't run), `platforms`, `diagnostics` (each
   with `severity`, `code`, `message`, `file`, `line`, `labels`, `notes` and `help`) and
   `suites`, a summary of each platform's reading.
 - `--format github` prints each diagnostic as a GitHub Actions annotation, so it shows on the
   pull request's lines. The summaries go to stderr.
+- `--owner <owner>`, which you can give more than once, reports only what those owners own
+  (see [Who owns what](language.md#who-owns-what)) and counts the rest (`elsewhere` in JSON).
+  The exit status is about what it reports. Each diagnostic in JSON has the `owner` of where it
+  is, when the suite says.
 
 ## graph
 
@@ -124,8 +128,8 @@ expectations fire and what's checked. `--coverage` adds the generated tests for 
 no story reaches. `--state-pictures` adds the ones that visit a state only so the state map has
 a picture of it (see [Stories](stories.md)).
 
-`--list` prints each test's title and tags, one a line. `--section`, `--tag`, `--skip-tag` and
-`--grep` choose tests as a run does (see
+`--list` prints each test's title, tags and owner, one a line. `--section`, `--tag`,
+`--skip-tag`, `--grep` and `--owner` choose tests as a run does (see
 [Running some of the tests](language.md#running-some-of-the-tests)), so you can see what a run
 would run before starting one.
 
@@ -146,7 +150,8 @@ saved in `<out-dir>/results`: for a board or a CI gate. Three facts are kept apa
   is there. Results saved for an older version of a test count as `not_run`.
 
 Each feature lists its expectations with the same three, and its section, file and line. Each
-story has its approval and a `status` from its scenarios' results. Nothing is run: a suite that
+story has its approval and a `status` from its scenarios' results. Features, expectations and
+stories have an `owner`: the names on the nearest `Owner:` line, or `null`. Nothing is run: a suite that
 hasn't been run reads `not_run`. [A Linear board](linear.md) can be kept in step from it.
 
 ## docs

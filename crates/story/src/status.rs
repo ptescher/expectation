@@ -130,6 +130,14 @@ fn status_name(s: Status) -> String {
 /// verdict is the one the manual shows.
 pub fn status_json(suite: &Suite, plans: &[Plan], report: &Report) -> String {
     let verdicts = report.verdicts(suite, plans);
+    // Who owns what is at `at`: `null`, or the names on the nearest `Owner:` line.
+    let owner = |at: &expectation_model::Span| match suite.owner_at(at) {
+        None => "null".to_string(),
+        Some(o) => format!(
+            "[{}]",
+            o.names.iter().map(|n| q(n)).collect::<Vec<_>>().join(",")
+        ),
+    };
     let mut features = vec![];
     for f in &suite.features {
         let exps: Vec<_> = f
@@ -143,17 +151,18 @@ pub fn status_json(suite: &Suite, plans: &[Plan], report: &Report) -> String {
         let mut rows = vec![];
         for (e, v) in exps.iter().zip(&vs) {
             rows.push(format!(
-                "{{\"name\":{},\"slug\":{},\"approval\":{},\"pending\":{},\"verdict\":{}}}",
+                "{{\"name\":{},\"slug\":{},\"approval\":{},\"pending\":{},\"verdict\":{},\"owner\":{}}}",
                 q(&e.name),
                 q(&e.slug),
                 q(approval_name(e.approval)),
                 e.pending,
-                q(verdict_name(*v))
+                q(verdict_name(*v)),
+                owner(&e.span)
             ));
         }
         let section = &suite.sections[f.section.0 as usize];
         features.push(format!(
-            "    {{\"name\":{},\"slug\":{},\"section\":{},\"file\":{},\"line\":{},\"approval\":{},\"verdict\":{},\"pending\":{},\"expectations\":[{}]}}",
+            "    {{\"name\":{},\"slug\":{},\"section\":{},\"file\":{},\"line\":{},\"approval\":{},\"verdict\":{},\"pending\":{},\"owner\":{},\"expectations\":[{}]}}",
             q(&f.name),
             q(&f.slug),
             q(&section.path),
@@ -162,6 +171,7 @@ pub fn status_json(suite: &Suite, plans: &[Plan], report: &Report) -> String {
             q(approval_of(&marks)),
             q(rollup(&vs).name()),
             pending,
+            owner(&f.span),
             rows.join(",")
         ));
     }
@@ -198,13 +208,14 @@ pub fn status_json(suite: &Suite, plans: &[Plan], report: &Report) -> String {
             "skipped"
         };
         stories.push(format!(
-            "    {{\"name\":{},\"slug\":{},\"file\":{},\"line\":{},\"approval\":{},\"status\":{},\"scenarios\":[{}]}}",
+            "    {{\"name\":{},\"slug\":{},\"file\":{},\"line\":{},\"approval\":{},\"status\":{},\"owner\":{},\"scenarios\":[{}]}}",
             q(&s.name),
             q(&s.slug),
             q(&s.span.file),
             s.span.line,
             q(approval_name(s.approval)),
             q(overall),
+            owner(&s.span),
             scenarios.join(",")
         ));
     }
