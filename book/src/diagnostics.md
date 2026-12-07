@@ -1,7 +1,9 @@
 # Diagnostics
 
 Every diagnostic has a code, a place and usually a hint. Errors stop the suite loading.
-Warnings don't, but most of them mean something won't be tested or documented.
+Warnings don't, but most of them mean something won't be tested or documented. A warning a
+team has decided to live with can be let go with an `Allow:` line where it applies (see
+[Warnings a team lives with](language.md#warnings-a-team-lives-with)); errors can't.
 
 ```text
 error[bad-value]: `boiling` isn't a value of the kettle
@@ -42,6 +44,7 @@ error[bad-value]: `boiling` isn't a value of the kettle
 | `says-nothing` | warning | A step that's true of every value ("off or heating" of a state with only those). |
 | `shows-what` | warning | A `Shows:` line that doesn't say which value it's for. |
 | `reference` | error | A term's `Reference:` that isn't a label and an `http` or `https` URL, or a second one in the same term. |
+| `unneeded-allow` | warning | An `Allow:` code that let no warning go on any platform: what it was for is gone, or the code is misspelled. |
 | `launch-in-step` | warning | A `Say:` that holds a shell command in backticks. Starting the program is not a step: put it in `Launch:` under the `Section:`. |
 
 ## The size of the pages

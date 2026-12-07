@@ -112,6 +112,24 @@ pub fn load_sources_with(
     resolve::resolve(&mut suite, &files, &mut diags);
     // A state declared wrong is one error, not one more for every step that uses it.
     diags.retain(|d| d.code != step::OF_BROKEN_STATE);
+    // Kept, not applied: a command applies them to everything it reports, and can tell an
+    // `Allow:` that lets nothing go (see `Suite::allowed`).
+    for f in &files {
+        for a in &f.allows {
+            suite.allows.push(expectation_model::Allow {
+                codes: a.codes.clone(),
+                span: a.span.clone(),
+                reach: match a.lines {
+                    None => expectation_model::Reach::Directory(f.dir.clone()),
+                    Some((from, to)) => expectation_model::Reach::Lines {
+                        file: a.span.file.to_string(),
+                        from,
+                        to,
+                    },
+                },
+            });
+        }
+    }
     Loaded {
         suite,
         diagnostics: diags,
@@ -1502,5 +1520,43 @@ Feature: F
                 .iter()
                 .any(|d| d.message.contains("the dial is up"))
         );
+    }
+
+    #[test]
+    fn an_allow_reaches_its_directory_or_its_item() {
+        use expectation_model::Reach;
+        let src = "Section: Cart\n  Allow: big-feature\nVocabulary:\n  State: the cart is empty | full\n  Event: the user adds\nFeature: A\n  Allow: untested\n  Expectation: A1\n    When the user adds\n    Then the cart is full\n  Expectation: A2\n    Allow: unreachable\n    Given the cart is full\n    When the user adds\n    Then the cart is full\n\nFeature: B\n  Expectation: B1\n    When the user adds\n    Then the cart is full\nStory: S\n  Allow: short-story\n  When the user adds\n  Then the cart is full\n";
+        let l = load_sources("t", &[("cart/c.expect", src)]);
+        assert!(!l.has_errors(), "{}", l.render_diagnostics());
+        let reach: Vec<(&str, &Reach)> = l
+            .suite
+            .allows
+            .iter()
+            .map(|a| (a.codes[0].as_str(), &a.reach))
+            .collect();
+        let lines = |from, to| Reach::Lines {
+            file: "cart/c.expect".into(),
+            from,
+            to,
+        };
+        assert_eq!(
+            reach,
+            vec![
+                ("big-feature", &Reach::Directory("cart".into())),
+                // The feature and its expectations, up to the next feature.
+                ("untested", &lines(6, 16)),
+                // The expectation alone.
+                ("unreachable", &lines(11, 16)),
+                ("short-story", &lines(21, u32::MAX)),
+            ]
+        );
+        let bad = load_sources(
+            "t",
+            &[(
+                "t.expect",
+                "Allow: untested\nVocabulary:\n  Allow: Untested\n",
+            )],
+        );
+        assert_eq!(error_codes(&bad), vec!["syntax", "syntax"]);
     }
 }

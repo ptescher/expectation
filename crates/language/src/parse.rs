@@ -29,6 +29,19 @@ pub struct RawFile {
     pub platforms: Vec<(String, Span)>,
     /// `On:` under a `Section:`: the platforms the whole file is about.
     pub on: Option<Vec<(String, Span)>>,
+    /// `Allow:` lines: the warnings they let go, and the lines they reach (`None` for the
+    /// file's whole directory, under a `Section:`).
+    pub allows: Vec<RawAllow>,
+}
+
+/// `Allow: untested, big-feature`.
+#[derive(Debug)]
+pub struct RawAllow {
+    pub codes: Vec<String>,
+    pub span: Span,
+    /// The first and last line it reaches, under a Feature, Expectation or Story; `None` under a
+    /// `Section:` or `Suite:`, where it reaches the directory.
+    pub lines: Option<(u32, u32)>,
 }
 
 /// `Term: <name>` and its definition.
@@ -218,6 +231,12 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
     // A blank line between lines of description text starts a new paragraph.
     let mut blank = false;
     let lines: Vec<&str> = text.lines().collect();
+    // Each header's line, and whether it starts something inside another (an Expectation in a
+    // Feature, a Scenario in a Story): where an `Allow:` stops reaching.
+    let mut headers: Vec<(u32, bool)> = vec![];
+    // The `Allow:` lines under a Feature, Expectation or Story: the header they're under, and
+    // whether only the next header of any kind ends them (an Expectation).
+    let mut item_allows: Vec<(usize, u32, bool)> = vec![];
     for (i, raw) in lines.iter().enumerate() {
         let span = Span::new(file, i as u32 + 1);
         let line = raw.trim();
@@ -240,6 +259,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
             .iter()
             .find_map(|h| Some((*h, line.strip_prefix(h)?.trim())))
         {
+            headers.push((span.line, false));
             if h == "Suite:" {
                 out.name = Some((name.to_string(), span.clone()));
             }
@@ -261,6 +281,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
             continue;
         }
         if let Some(h) = HEADERS.iter().find(|h| line.starts_with(**h)) {
+            headers.push((span.line, matches!(*h, "Expectation:" | "Scenario:")));
             let title = line[h.len()..].trim().to_string();
             let needs_title = !matches!(*h, "Vocabulary:" | "Background:");
             if needs_title && title.is_empty() {
@@ -464,6 +485,54 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                     )
                     .at(&span, "")
                     .help("`Section: <name>` then `Launch: run cargo run`"),
+                ),
+            }
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix("Allow:") {
+            diags.extend(trailing_comment(&span, rest, false));
+            let codes: Vec<String> = rest
+                .split(',')
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+                .collect();
+            let well_formed = |c: &String| {
+                c.starts_with(|x: char| x.is_ascii_lowercase())
+                    && c.chars()
+                        .all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '-')
+            };
+            if codes.is_empty() || !codes.iter().all(well_formed) {
+                diags.push(
+                    Diagnostic::error(
+                        "syntax",
+                        "`Allow:` takes the codes of warnings: `Allow: untested, big-feature`",
+                    )
+                    .at(&span, ""),
+                );
+                continue;
+            }
+            match block {
+                Block::Section => out.allows.push(RawAllow {
+                    codes,
+                    span,
+                    lines: None,
+                }),
+                Block::Feature | Block::Expectation | Block::Story => {
+                    let start = headers.last().map_or(1, |h| h.0);
+                    item_allows.push((out.allows.len(), start, block == Block::Expectation));
+                    out.allows.push(RawAllow {
+                        codes,
+                        span,
+                        lines: Some((start, u32::MAX)),
+                    });
+                }
+                _ => diags.push(
+                    Diagnostic::error(
+                        "syntax",
+                        "`Allow:` goes right under a Suite, Section, Feature, Expectation or Story",
+                    )
+                    .at(&span, ""),
                 ),
             }
             continue;
@@ -861,6 +930,16 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                 .at(&f.span, "the feature")
                 .help("approve the feature too, or propose the expectation"),
             );
+        }
+    }
+    // An item's `Allow:` reaches the line before the next header that isn't inside it.
+    for (a, start, innermost) in item_allows {
+        let end = headers
+            .iter()
+            .find(|(line, inside)| *line > start && (innermost || !inside))
+            .map_or(u32::MAX, |(line, _)| line - 1);
+        if let Some((_, to)) = &mut out.allows[a].lines {
+            *to = end;
         }
     }
     out

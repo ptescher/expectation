@@ -10,6 +10,16 @@ and macOS and attaches them to a GitHub release
 
 ### Added
 
+- `Allow: <codes>` under a Suite, Section, Feature, Expectation or Story lets warnings a team has
+  decided to live with go there; an `Allow:` that lets nothing go is an `unneeded-allow`
+  warning.
+- `expectation check --allow <codes>`, `--strict` (warnings fail it too) and
+  `--format json|github`. A problem that comes up on several platforms is reported once, with a
+  note when it is on only some.
+- States can have up to 256 values.
+- `search-limit`: a top-level section whose search stopped before reaching some of its
+  expectations says so, instead of `unreachable` quietly being skipped for the whole suite.
+
 - Checkpoints: a driver that can save the system (`Driver::checkpoint` and `restore`;
   `Bindings::checkpointed()` for a world that is `Clone`, or `on_checkpoint` for anything else)
   has a start that several tests share arranged once and put back for the others. Such a
@@ -38,6 +48,11 @@ and macOS and attaches them to a GitHub release
 
 ### Changed
 
+- Each top-level section's flow search has limits of its own, and two top-level sections that
+  start in the same state are both searched from it. `unreachable` was skipped for the whole
+  suite once any search ran out, which a counter alone makes happen.
+- A `State:` line that is an error is one error, not one more for every step that uses it.
+- `expectation check` prints its diagnostics once for all platforms, then a summary for each.
 - A one-letter unit has no plural: with a unit of `ms`, `5 m` is an error instead of 5 ms.
 - In a story with `Scenario:`s, everything before the first is its introduction, even a
   sentence that starts with "When".

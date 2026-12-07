@@ -151,6 +151,117 @@ impl Diagnostic {
     }
 }
 
+/// `s` as a JSON string, quotes included.
+pub fn json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+impl Severity {
+    pub fn name(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Note => "note",
+        }
+    }
+}
+
+impl Diagnostic {
+    /// As a JSON object: severity, code, message, the first label's file and line, every label,
+    /// notes and help. `extra` is more members to put in it, already written (`"a": 1`).
+    pub fn json(&self, extra: &[String]) -> String {
+        let q = |s: &str| json_string(s);
+        let at = self.labels.first();
+        let mut m = vec![
+            format!("\"severity\": {}", q(self.severity.name())),
+            format!("\"code\": {}", q(self.code)),
+            format!("\"message\": {}", q(&self.message)),
+            format!(
+                "\"file\": {}",
+                at.map_or("null".into(), |l| q(&l.span.file))
+            ),
+            format!(
+                "\"line\": {}",
+                at.map_or("null".into(), |l| l.span.line.to_string())
+            ),
+            format!(
+                "\"labels\": [{}]",
+                self.labels
+                    .iter()
+                    .map(|l| format!(
+                        "{{\"file\": {}, \"line\": {}, \"message\": {}}}",
+                        q(&l.span.file),
+                        l.span.line,
+                        q(&l.message)
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            format!(
+                "\"notes\": [{}]",
+                self.notes
+                    .iter()
+                    .map(|n| q(n))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            format!(
+                "\"help\": {}",
+                self.help.as_deref().map_or("null".into(), q)
+            ),
+        ];
+        m.extend(extra.iter().cloned());
+        format!("{{{}}}", m.join(", "))
+    }
+
+    /// As a GitHub Actions workflow command, so the check shows on the lines of a pull request.
+    pub fn github(&self) -> String {
+        // Workflow commands end at a newline and use `%`, `:` and `,` themselves.
+        let data = |s: &str| {
+            s.replace('%', "%25")
+                .replace('\r', "%0D")
+                .replace('\n', "%0A")
+        };
+        let prop = |s: &str| data(s).replace(':', "%3A").replace(',', "%2C");
+        let level = match self.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Note => "notice",
+        };
+        let mut text = self.message.clone();
+        for n in &self.notes {
+            text.push_str(&format!("\nnote: {n}"));
+        }
+        if let Some(h) = &self.help {
+            text.push_str(&format!("\nhelp: {h}"));
+        }
+        let place = self.labels.first().map_or(String::new(), |l| {
+            format!("file={},line={},", prop(&l.span.file), l.span.line)
+        });
+        format!(
+            "::{level} {place}title={}::{}",
+            prop(self.code),
+            data(&text)
+        )
+    }
+}
+
 pub fn has_errors(diagnostics: &[Diagnostic]) -> bool {
     diagnostics.iter().any(Diagnostic::is_error)
 }

@@ -13,7 +13,11 @@ expectation check expectations
 ```
 
 It exits 1 when the suite has errors (a conflict, a story that relies on unspecified
-behaviour, a word outside the vocabulary) and 0 otherwise. Warnings don't fail it.
+behaviour, a word outside the vocabulary) and 0 otherwise. Warnings don't fail it unless you
+pass `--strict`; let the ones a team has decided to live with go with `Allow:` lines in the
+suite (see [Warnings a team lives with](language.md#warnings-a-team-lives-with)), and `--strict`
+keeps new ones out. In GitHub Actions, `--format github` puts each problem on its line of the
+pull request; `--format json` is for other tools.
 
 ## Run the tests
 
@@ -66,7 +70,7 @@ jobs:
           cargo install --git https://github.com/ptescher/expectation --rev "$EXPECTATION_REV" expectation_cli
           cargo install --git https://github.com/ptescher/expectation --rev "$EXPECTATION_REV" expectation_remote
 
-      - run: expectation check expectations
+      - run: expectation check expectations --format github
       - run: npm ci
       - run: node run.mjs          # passes --strict to expectation-run
 

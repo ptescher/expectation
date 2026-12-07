@@ -131,6 +131,8 @@ impl Acceptance {
             &analysis,
             &planned.plans,
         ));
+        // The warnings the suite's `Allow:` lines let go aren't reported.
+        let (diagnostics, _) = suite.allowed(diagnostics);
         if has_errors(&diagnostics) {
             return Err(render_all(&diagnostics, &suite.sources));
         }

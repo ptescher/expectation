@@ -382,6 +382,33 @@ or the tests.
 
 `Platform:`, `About:`, `On:` and the `[platform]` tags are covered in [Platforms](platforms.md).
 
+## Warnings a team lives with
+
+In a large suite some warnings are decisions, not mistakes: a section of reference topics that
+no story walks through, a feature that really has twelve rules. `Allow:` says so where it
+applies, so `check` stays quiet about it and loud about everything else:
+
+```gherkin
+Section: Admin
+  Allow: untested, no-tutorial      # this directory, and every one under it
+
+Feature: Keyboard shortcuts
+  Allow: big-feature                # this feature and its expectations
+
+  Expectation: Undo
+    Allow: unreachable              # this expectation alone
+    …
+```
+
+- Under `Suite:` or `Section:` it reaches every file in that directory and the directories
+  under it. Under a `Feature:` it reaches the feature and its expectations; under an
+  `Expectation:` or a `Story:`, that one.
+- It takes the codes of warnings, separated by commas (the codes are in
+  [Diagnostics](diagnostics.md)). Errors can't be allowed.
+- A code that lets nothing go is an `unneeded-allow` warning, so an `Allow:` doesn't outlive what
+  it was for, and a misspelled code doesn't go unnoticed.
+- The command can let a code go everywhere for one run: `expectation check --allow untested`.
+
 ## Every keyword
 
 | Line | Goes | Says |
@@ -408,6 +435,7 @@ or the tests.
 | `Status: pending` | in an Expectation | Written before it is built. The only value. |
 | `Approval: approved` or `proposed` | right under a Feature, Expectation or Story, once | Whether the specification is agreed. |
 | `On: <a>, <b>, …` | right under a Section, Feature, Expectation or Story | Only about these platforms. |
+| `Allow: <code>, …` | right under a Suite, Section, Feature, Expectation or Story | Warnings with these codes aren't reported there. |
 | `Story: <name>` | top level | A tutorial: narrative, introduction and scenarios. |
 | `Scenario: <name>` | in a Story | One path through it. |
 | `Term: <name>` | top level | A glossary entry; the text under it defines it. |

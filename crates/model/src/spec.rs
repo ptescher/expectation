@@ -347,6 +347,8 @@ pub struct Suite {
     pub platform: Option<String>,
     /// `About:` under a `Platform:`: what each platform is, for the docs' version menu.
     pub platform_about: Vec<(String, String)>,
+    /// `Allow:` lines: warnings a part of the suite has decided to live with.
+    pub allows: Vec<Allow>,
     /// The invariants' ids, worked out the first time [`Suite::invariants`] is asked: it is asked
     /// at every step of every test. A suite's expectations don't change once it is loaded.
     #[doc(hidden)]
@@ -355,6 +357,51 @@ pub struct Suite {
     /// [`Suite::setters_of`] is asked.
     #[doc(hidden)]
     pub setter_ids: std::sync::OnceLock<Vec<Vec<ExpId>>>,
+}
+
+/// `Allow: untested, big-feature`: warnings with these codes aren't reported where it applies.
+/// Errors always are.
+#[derive(Clone, Debug)]
+pub struct Allow {
+    pub codes: Vec<String>,
+    /// Where the line is.
+    pub span: Span,
+    pub reach: Reach,
+}
+
+/// Where an [`Allow`] applies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// Under a `Suite:` or `Section:` line: every file in that directory and those under it
+    /// (`""` is the whole suite).
+    Directory(String),
+    /// Under a `Feature:`, `Expectation:` or `Story:` line: those lines of one file, the item
+    /// and what is in it.
+    Lines { file: String, from: u32, to: u32 },
+}
+
+impl Allow {
+    /// Does this line let `d` go unreported? Only a warning at a place it reaches.
+    pub fn covers(&self, d: &crate::Diagnostic) -> bool {
+        if d.severity != crate::Severity::Warning || !self.codes.iter().any(|c| c == d.code) {
+            return false;
+        }
+        let Some(at) = d.labels.first().map(|l| &l.span) else {
+            return false;
+        };
+        match &self.reach {
+            Reach::Directory(dir) => {
+                dir.is_empty()
+                    || at
+                        .file
+                        .strip_prefix(dir.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            }
+            Reach::Lines { file, from, to } => {
+                &*at.file == file.as_str() && (*from..=*to).contains(&at.line)
+            }
+        }
+    }
 }
 
 /// `Term: <name>` and the text under it: a definition for the glossary.
@@ -414,6 +461,32 @@ impl Reference {
 }
 
 impl Suite {
+    /// The diagnostics without the warnings an `Allow:` line lets go, and how many each code of
+    /// each `Allow:` let go (in the order of [`Suite::allows`], then of its codes).
+    pub fn allowed(
+        &self,
+        diagnostics: Vec<crate::Diagnostic>,
+    ) -> (Vec<crate::Diagnostic>, Vec<Vec<usize>>) {
+        let mut used: Vec<Vec<usize>> =
+            self.allows.iter().map(|a| vec![0; a.codes.len()]).collect();
+        let kept = diagnostics
+            .into_iter()
+            .filter(|d| {
+                let mut hit = false;
+                for (i, a) in self.allows.iter().enumerate() {
+                    if a.covers(d) {
+                        if let Some(c) = a.codes.iter().position(|c| c == d.code) {
+                            used[i][c] += 1;
+                        }
+                        hit = true;
+                    }
+                }
+                !hit
+            })
+            .collect();
+        (kept, used)
+    }
+
     pub fn exp(&self, id: ExpId) -> &Expectation {
         &self.expectations[id.0 as usize]
     }
