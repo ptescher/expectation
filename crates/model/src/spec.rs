@@ -468,6 +468,13 @@ impl Suite {
         out
     }
 
+    /// The top-level section `id` is in (itself, if it is one), or the root for the root: a
+    /// system of its own, whose stories and flow use only its own expectations.
+    pub fn top_of(&self, id: SectionId) -> SectionId {
+        let chain = self.chain(id);
+        chain.get(1).unwrap_or(&chain[0]).id
+    }
+
     /// The section an expectation belongs to (its feature's).
     pub fn section_of(&self, e: ExpId) -> &Section {
         self.section(self.feature(self.exp(e).feature).section)

@@ -77,6 +77,7 @@ These warn when the manual's pages would be badly sized. The limits are constant
 | `no-way-in` | warning | Nothing leads from a section's parent into the section, so the docs can't say how to get there. |
 | `follows-no-way-in` | error | A section `Follows:` a setup, the expectations change every state its own setup needs, and still no chain of them gets there. The route it claims is broken. |
 | `follows-unreached` | warning | Nothing gets to the setup a section `Follows:`: no section's setup has it, and no chain of expectations leads there. |
+| `search-limit` | warning | The search of a top-level section stopped at its limits (5000 states, 24 steps deep) before reaching some of its expectations or the setups its sections `Follows:`, so whether they can happen isn't known and they aren't reported as `unreachable`. Each top-level section has limits of its own, so the others are still checked, and a search that stopped after reaching everything (a counter makes the states endless) says nothing. Split the section into systems of their own, or give states fewer values that don't matter to the flow. |
 
 ## Stories
 

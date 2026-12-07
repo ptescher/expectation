@@ -1308,7 +1308,7 @@ impl Site<'_> {
             .collect();
         match self.d.analysis.flow.level[e.0 as usize] {
             Some(_) => meta.push(("Follows", parents.join(", "))),
-            None if self.d.analysis.flow.truncated => meta.push((
+            None if self.d.analysis.flow.cut_for(self.d.suite, e) => meta.push((
                 "Follows",
                 "nothing the search found within its limits".into(),
             )),

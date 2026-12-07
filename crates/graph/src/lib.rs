@@ -114,6 +114,72 @@ pub fn roots(suite: &Suite) -> Vec<(Condition, SectionId)> {
     roots
 }
 
+/// A warning for each top-level section whose search stopped at its limits before reaching
+/// everything in it: whether those expectations (and the setups its sections follow) can happen
+/// isn't known, so a clean `check` mustn't read as a reachable suite. A search that stopped
+/// after reaching everything (a counter makes the states endless) has nothing to say.
+fn search_limits(suite: &Suite, flow: &Flow, limits: Limits) -> Vec<Diagnostic> {
+    let mut out = vec![];
+    for top in &suite.sections {
+        if !flow.cut[top.id.0 as usize] || suite.top_of(top.id) != top.id {
+            continue;
+        }
+        let sections = suite.subtree(top.id);
+        let unknown: Vec<&expectation_model::Expectation> = sections
+            .iter()
+            .flat_map(|&s| &suite.section(s).features)
+            .flat_map(|&f| &suite.feature(f).expectations)
+            .map(|&e| suite.exp(e))
+            .filter(|e| flow.level[e.id.0 as usize].is_none())
+            .collect();
+        let unfollowed = sections
+            .iter()
+            .map(|&s| suite.section(s))
+            .filter(|s| s.follows.is_some() && !flow.followed[s.id.0 as usize])
+            .count();
+        if unknown.is_empty() && unfollowed == 0 {
+            continue;
+        }
+        let name = if top.parent.is_none() {
+            "the suite".to_string()
+        } else {
+            format!("«{}»", top.name)
+        };
+        let mut what = vec![];
+        if !unknown.is_empty() {
+            what.push(format!(
+                "{} expectation{} it didn't reach",
+                unknown.len(),
+                if unknown.len() == 1 { "" } else { "s" }
+            ));
+        }
+        if unfollowed > 0 {
+            what.push(format!(
+                "{unfollowed} `Follows:` setup{} it didn't get to",
+                if unfollowed == 1 { "" } else { "s" }
+            ));
+        }
+        let d = Diagnostic::warning(
+            "search-limit",
+            format!(
+                "the search of {name} stopped at its limits ({} states, {} steps deep), so whether {} can happen isn't known",
+                limits.states,
+                limits.depth,
+                what.join(" and ")
+            ),
+        )
+        .help("they aren't reported as `unreachable`; split it into top-level sections that are systems of their own, or give states fewer values that don't matter to the flow");
+        out.push(match unknown.first() {
+            Some(e) => d.at(&e.span, format!("such as «{}»", e.name)),
+            None => match &top.span {
+                Some(span) => d.at(span, ""),
+                None => d,
+            },
+        });
+    }
+    out
+}
+
 /// The section whose start a `Follows:` names: of the sections with tests in them whose start
 /// has the followed setup in place, the one that says least besides. The route starts there,
 /// so it can use what else that setup says.
@@ -176,27 +242,26 @@ pub fn analyze_with(suite: &Suite, limits: Limits) -> Analysis {
     let conflicts = conflict::detect(suite, &precedence);
     diagnostics.extend(conflict::diagnose(suite, &precedence, &conflicts));
     let flow = flow::explore(suite, &precedence, &roots(suite), limits);
-    if !flow.truncated {
-        for e in suite
-            .expectations
-            .iter()
-            .filter(|e| flow.level[e.id.0 as usize].is_none())
-        {
-            let needs = if e.is_invariant() {
-                suite.describe(&e.given)
-            } else {
-                format!(
-                    "{}, and then {}",
-                    suite.describe(&e.given),
-                    suite.describe_trigger(&e.trigger)
-                )
-            };
-            diagnostics.push(
-                Diagnostic::warning("unreachable", format!("«{}» can never happen, starting from any section's setup", e.name))
-                    .at(&e.span, format!("it needs {needs}"))
-                    .help("no chain of expectations leads there; check the Background, or add the expectation that gets there"),
-            );
-        }
+    diagnostics.extend(search_limits(suite, &flow, limits));
+    for e in suite
+        .expectations
+        .iter()
+        .filter(|e| flow.level[e.id.0 as usize].is_none() && !flow.cut_for(suite, e.id))
+    {
+        let needs = if e.is_invariant() {
+            suite.describe(&e.given)
+        } else {
+            format!(
+                "{}, and then {}",
+                suite.describe(&e.given),
+                suite.describe_trigger(&e.trigger)
+            )
+        };
+        diagnostics.push(
+            Diagnostic::warning("unreachable", format!("«{}» can never happen, starting from any section's setup", e.name))
+                .at(&e.span, format!("it needs {needs}"))
+                .help("no chain of expectations leads there; check the Background, or add the expectation that gets there"),
+        );
     }
     let section_routes = section_routes(suite, &precedence, limits);
     for (s, route) in suite.sections.iter().zip(&section_routes) {
@@ -255,7 +320,7 @@ fn follows(
         Some(span) => d.at(span, ""),
         None => d,
     };
-    if !flow.truncated && !flow.followed[s.id.0 as usize] {
+    if !flow.cut[s.id.0 as usize] && !flow.followed[s.id.0 as usize] {
         let what = format!(
             "nothing gets to {}, which «{}» follows",
             suite.describe(f),
@@ -640,6 +705,145 @@ Feature: F
             !a.diagnostics.iter().any(|d| d.code == "follows-no-way-in"),
             "{:?}",
             a.diagnostics
+        );
+    }
+
+    /// Two top-level sections, each a system of its own, both starting signed out.
+    const TWO_APPS: [(&str, &str); 3] = [
+        (
+            "root.expect",
+            "
+Vocabulary:
+  State: the user is signed in | signed out
+  Event: the user signs in
+  Event: the user taps next
+",
+        ),
+        (
+            "01-web/w.expect",
+            "
+Section: Web
+Vocabulary:
+  State: the web page is 0..400
+Background:
+  Given the user is signed out
+  And the web page is 0
+Feature: Pages
+  Expectation: Next goes on
+    Given the web page is below 400
+    When the user taps next
+    Then the web page goes up by 1
+",
+        ),
+        (
+            "02-phone/p.expect",
+            "
+Section: Phone
+Background:
+  Given the user is signed out
+Feature: Signing in
+  Expectation: Signing in from the phone
+    Given the user is signed out
+    When the user signs in
+    Then the user is signed in
+  Expectation: Signing in again signs out
+    Given the user is signed in
+    When the user signs in
+    Then the user is signed out
+  Expectation: Never happens
+    Given the user is signed in
+    And the user is signed out
+    When the user taps next
+    Then the user is signed in
+",
+        ),
+    ];
+
+    fn codes(a: &Analysis) -> Vec<&str> {
+        a.diagnostics.iter().map(|d| d.code).collect()
+    }
+
+    #[test]
+    fn each_top_level_section_has_a_search_budget_of_its_own() {
+        let l = expectation_language::load_sources("t", &TWO_APPS);
+        let s = &l.suite;
+        let a = analyze_with(
+            s,
+            Limits {
+                depth: 24,
+                states: 50,
+            },
+        );
+        // The web section runs out of room; the phone section is still searched in full.
+        let web = s.sections.iter().find(|x| x.name == "Web").unwrap().id;
+        let phone = s.sections.iter().find(|x| x.name == "Phone").unwrap().id;
+        assert!(a.flow.truncated);
+        assert!(a.flow.cut[web.0 as usize]);
+        assert!(!a.flow.cut[phone.0 as usize]);
+        let limit: Vec<_> = a
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "search-limit")
+            .collect();
+        // The web's own expectation was reached before the search stopped, so its limit says
+        // nothing: there is nothing whose fate is unknown.
+        assert!(limit.is_empty(), "{:?}", a.diagnostics);
+        // So the phone's own unreachable expectation is still reported, though the web's search stopped.
+        assert!(codes(&a).contains(&"unreachable"), "{:?}", a.diagnostics);
+        assert!(a.flow.cut_for(s, named(s, "Next goes on")));
+        assert!(!a.flow.cut_for(s, named(s, "Signing in from the phone")));
+    }
+
+    #[test]
+    fn two_systems_that_start_in_the_same_state_are_both_searched() {
+        // Both start signed out; the phone's way on from there is its own.
+        let l = expectation_language::load_sources("t", &TWO_APPS);
+        let s = &l.suite;
+        let a = analyze_with(
+            s,
+            Limits {
+                depth: 1000,
+                states: 5000,
+            },
+        );
+        assert!(!a.flow.truncated);
+        assert!(a.flow.level[named(s, "Signing in from the phone").0 as usize].is_some());
+        assert!(a.flow.level[named(s, "Signing in again signs out").0 as usize].is_some());
+        assert!(!codes(&a).contains(&"search-limit"));
+    }
+
+    #[test]
+    fn a_search_limit_says_what_it_left_unknown() {
+        // The web's last page is past where the search stops.
+        let mut files = TWO_APPS;
+        let web = TWO_APPS[1].1.to_string()
+            + "  Expectation: The last page
+    Given the web page is 399
+    When the user taps next
+    Then the web page is 400
+";
+        files[1].1 = &web;
+        let l = expectation_language::load_sources("t", &files);
+        let a = analyze_with(
+            &l.suite,
+            Limits {
+                depth: 24,
+                states: 50,
+            },
+        );
+        let limit: Vec<_> = a
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "search-limit")
+            .collect();
+        assert_eq!(limit.len(), 1, "{:?}", a.diagnostics);
+        assert!(limit[0].message.contains("«Web»"));
+        assert!(limit[0].message.contains("1 expectation it didn't reach"));
+        // It isn't called unreachable: nobody knows.
+        assert!(
+            !a.diagnostics
+                .iter()
+                .any(|d| d.code == "unreachable" && d.message.contains("The last page"))
         );
     }
 }

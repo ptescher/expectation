@@ -671,7 +671,7 @@ fn feature_page(d: &Docs, f: &Facts, fi: usize) -> String {
             Some(_) => {
                 let _ = writeln!(o, "- **Follows:** {}", parents.join(", "));
             }
-            None if d.analysis.flow.truncated => {
+            None if d.analysis.flow.cut_for(d.suite, e) => {
                 let _ = writeln!(
                     o,
                     "- **Follows:** nothing the search found within its limits"
