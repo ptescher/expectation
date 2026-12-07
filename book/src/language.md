@@ -382,6 +382,44 @@ or the tests.
 
 `Platform:`, `About:`, `On:` and the `[platform]` tags are covered in [Platforms](platforms.md).
 
+## Running some of the tests
+
+A large suite has more tests than one change needs. `Tags:` labels them, and a run picks by
+tag, by section or by title:
+
+```gherkin
+Section: Checkout
+  Tags: payments                    # every test in this directory and those under it
+
+Feature: Paying by card
+  Tags: smoke                       # the tests made for this feature's expectations
+
+Story: A first order
+  Tags: smoke, release              # this story's tests
+```
+
+```bash
+expectation-run expectations --tag smoke                  # the smoke tests
+expectation-run expectations --section Checkout           # one team's section
+expectation-run expectations --tag payments --skip-tag slow
+expectation plan expectations --coverage --list --tag smoke   # what that would run
+```
+
+- `Tags:` goes right under a `Suite:`, `Section:`, `Feature:`, `Expectation:` or `Story:` line,
+  and takes words separated by commas (letters, digits, `-`, `_`, `.`, `/`; a leading `@` is
+  dropped, and case doesn't matter).
+- A test has the tags of its story, or of the expectation it was generated for and that
+  expectation's feature, and of every section it is in.
+- `--section` (name, slug or directory, with the sections under it), `--tag` and `--grep`
+  (text in the title) each narrow the run, and may be given more than once: a test is run if
+  it is in one of the sections, *and* has one of the tags, *and* its title has one of the texts.
+  `--skip-tag` leaves out a test with that tag whatever chose it.
+- A section or tag the suite doesn't have is an error, so a misspelt one doesn't run nothing.
+- The tests that aren't chosen are reported as not run. With `--docs`, the results the runner
+  saved for them before are kept, so the manual still shows the rest. `--strict` is about the
+  tests that were chosen.
+- In Rust, `Acceptance::select(Selection { tags: vec!["smoke".into()], ..Default::default() })`.
+
 ## Warnings a team lives with
 
 In a large suite some warnings are decisions, not mistakes: a section of reference topics that
@@ -435,6 +473,7 @@ Feature: Keyboard shortcuts
 | `Status: pending` | in an Expectation | Written before it is built. The only value. |
 | `Approval: approved` or `proposed` | right under a Feature, Expectation or Story, once | Whether the specification is agreed. |
 | `On: <a>, <b>, …` | right under a Section, Feature, Expectation or Story | Only about these platforms. |
+| `Tags: <tag>, …` | right under a Suite, Section, Feature, Expectation or Story | Labels for choosing tests to run. |
 | `Allow: <code>, …` | right under a Suite, Section, Feature, Expectation or Story | Warnings with these codes aren't reported there. |
 | `Story: <name>` | top level | A tutorial: narrative, introduction and scenarios. |
 | `Scenario: <name>` | in a Story | One path through it. |

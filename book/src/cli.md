@@ -116,12 +116,18 @@ expectations behind each move, and the ways in. It works without JavaScript too.
 expectation plan <dir>
 expectation plan <dir> --coverage
 expectation plan <dir> --coverage --state-pictures
+expectation plan <dir> --coverage --list --tag smoke --section Checkout
 ```
 
 Prints the acceptance test each story compiles to: what's arranged, each step, which
 expectations fire and what's checked. `--coverage` adds the generated tests for expectations
 no story reaches. `--state-pictures` adds the ones that visit a state only so the state map has
 a picture of it (see [Stories](stories.md)).
+
+`--list` prints each test's title and tags, one a line. `--section`, `--tag`, `--skip-tag` and
+`--grep` choose tests as a run does (see
+[Running some of the tests](language.md#running-some-of-the-tests)), so you can see what a run
+would run before starting one.
 
 ## status
 

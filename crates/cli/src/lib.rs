@@ -27,11 +27,13 @@ commands:
                             print the map of the app's states and the moves between them, as
                             a Mermaid state diagram or Graphviz DOT; --by names the states that
                             tell them apart, comma separated (default: every enumerated one)
-  plan  <dir> [--coverage] [--state-pictures]
+  plan  <dir> [--coverage] [--state-pictures] [--list]
+        [--section <name|dir>]... [--tag <tag>]... [--skip-tag <tag>]... [--grep <text>]...
                             print the acceptance tests the stories compile to
                             (--coverage adds generated tests for untested expectations,
                             --state-pictures the ones that visit a state for the state map's
-                            picture of it)
+                            picture of it); --list prints just their titles and tags; the
+                            others choose tests as expectation-run does
   status <dir> <out-dir> [--results <dir>]
                             print as JSON where every feature and story stands: approved or
                             not, pending or built, and what the tests the runs saved in
@@ -199,6 +201,17 @@ pub fn main() {
         sections.push(v);
     }
     let base_url = take("--base-url");
+    // Choosing tests: `--tag`, `--skip-tag` and `--grep` may be given more than once.
+    let (mut tags, mut skip_tags, mut titles) = (vec![], vec![], vec![]);
+    while let Some(v) = take("--tag") {
+        tags.push(v);
+    }
+    while let Some(v) = take("--skip-tag") {
+        skip_tags.push(v);
+    }
+    while let Some(v) = take("--grep") {
+        titles.push(v);
+    }
     // `--allow` may be given more than once, and takes codes separated by commas.
     let mut check_allow = vec![];
     while let Some(v) = take("--allow") {
@@ -282,8 +295,29 @@ pub fn main() {
                 let visits = expectation_story::visit_plans(&c.suite, &c.analysis, &c.plans);
                 c.plans.extend(visits);
             }
-            for p in &c.plans {
-                print_plan(&c.suite, p);
+            let selection = expectation_story::Selection {
+                sections: sections.clone(),
+                tags: tags.clone(),
+                skip_tags: skip_tags.clone(),
+                titles: titles.clone(),
+            };
+            let chosen = selection.choose(&c.suite, &c.plans).unwrap_or_else(|e| {
+                eprintln!("error: {e}");
+                exit(2)
+            });
+            if flag("--list") {
+                for (p, _) in c.plans.iter().zip(&chosen).filter(|(_, k)| **k) {
+                    let tags = expectation_story::plan_tags(&c.suite, p);
+                    if tags.is_empty() {
+                        println!("{}", p.title);
+                    } else {
+                        println!("{}  [{}]", p.title, tags.join(", "));
+                    }
+                }
+            } else {
+                for (p, _) in c.plans.iter().zip(&chosen).filter(|(_, k)| **k) {
+                    print_plan(&c.suite, p);
+                }
             }
         }
         ["status", dir, out] => status(dir, out, results),

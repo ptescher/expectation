@@ -189,6 +189,8 @@ pub struct Expectation {
     pub pending: bool,
     /// `Approval:` under it, or under its feature.
     pub approval: Option<Approval>,
+    /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
+    pub tags: Vec<String>,
 }
 
 impl Expectation {
@@ -266,6 +268,8 @@ pub struct Section {
     pub children: Vec<SectionId>,
     pub features: Vec<FeatureId>,
     pub stories: Vec<StoryId>,
+    /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -279,6 +283,8 @@ pub struct Feature {
     pub expectations: Vec<ExpId>,
     /// `Approval:` under the feature itself (its expectations may say otherwise).
     pub approval: Option<Approval>,
+    /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
+    pub tags: Vec<String>,
 }
 
 /// "As a tea drinker, I want …, so that …", told through one or more scenarios.
@@ -295,6 +301,8 @@ pub struct Story {
     pub span: Span,
     pub scenarios: Vec<Scenario>,
     pub approval: Option<Approval>,
+    /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -460,7 +468,88 @@ impl Reference {
     }
 }
 
+/// Something a test comes from, for its tags: see [`Suite::tags_of`].
+#[derive(Clone, Copy, Debug)]
+pub enum Tagged {
+    Section(SectionId),
+    Expectation(ExpId),
+    Story(StoryId),
+}
+
 impl Suite {
+    /// The sections a `--section` value names: a section's directory (`02-billing/invoices`), its
+    /// slug, or its name, ignoring case. A name two sections share is an error that lists them.
+    pub fn find_section(&self, wanted: &str) -> Result<SectionId, String> {
+        let suite = self;
+        let w = wanted.trim().trim_matches('/');
+        let lower = w.to_lowercase();
+        let by_path: Vec<_> = suite.sections.iter().filter(|s| s.path == w).collect();
+        if let [s] = by_path.as_slice() {
+            return Ok(s.id);
+        }
+        if let Some(s) = suite.sections.iter().find(|s| !w.is_empty() && s.slug == w) {
+            return Ok(s.id);
+        }
+        let by_name: Vec<_> = suite
+            .sections
+            .iter()
+            .filter(|s| s.name.to_lowercase() == lower)
+            .collect();
+        match by_name.as_slice() {
+            [s] => Ok(s.id),
+            [] => {
+                let some: Vec<String> = suite
+                    .sections
+                    .iter()
+                    .filter(|s| s.parent.is_some())
+                    .take(8)
+                    .map(|s| format!("{} ({})", s.name, s.path))
+                    .collect();
+                Err(format!(
+                    "no section {wanted}: give a section's name, slug or directory, such as {}",
+                    some.join(", ")
+                ))
+            }
+            many => Err(format!(
+                "{wanted} names {} sections; give its directory: {}",
+                many.len(),
+                many.iter()
+                    .map(|s| s.path.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
+
+    /// The tags of a section, expectation or story: its own, and those of its feature and of
+    /// every section it is in. Lowercase, each once, in that order.
+    pub fn tags_of(&self, what: Tagged) -> Vec<String> {
+        let (section, own): (SectionId, Vec<&Vec<String>>) = match what {
+            Tagged::Section(s) => (s, vec![]),
+            Tagged::Expectation(e) => {
+                let x = self.exp(e);
+                let f = self.feature(x.feature);
+                (f.section, vec![&x.tags, &f.tags])
+            }
+            Tagged::Story(s) => {
+                let st = &self.stories[s.0 as usize];
+                (st.section, vec![&st.tags])
+            }
+        };
+        let chain = self.chain(section);
+        let mut out: Vec<String> = vec![];
+        for t in own
+            .into_iter()
+            .chain(chain.iter().rev().map(|s| &s.tags))
+            .flatten()
+        {
+            if !out.contains(t) {
+                out.push(t.clone());
+            }
+        }
+        out
+    }
+
     /// The diagnostics without the warnings an `Allow:` line lets go, and how many each code of
     /// each `Allow:` let go (in the order of [`Suite::allows`], then of its codes).
     pub fn allowed(

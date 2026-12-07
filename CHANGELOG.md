@@ -16,6 +16,10 @@ and macOS and attaches them to a GitHub release
 - `expectation check --allow <codes>`, `--strict` (warnings fail it too) and
   `--format json|github`. A problem that comes up on several platforms is reported once, with a
   note when it is on only some.
+- `Tags:` under a Suite, Section, Feature, Expectation or Story, and choosing tests to run:
+  `expectation-run --section/--tag/--skip-tag/--grep`, `expectation plan --list` with the same,
+  and `Acceptance::select`. A partial run keeps the results the runner saved for the other
+  tests.
 - States can have up to 256 values.
 - `search-limit`: a top-level section whose search stopped before reaching some of its
   expectations says so, instead of `unreachable` quietly being skipped for the whole suite.

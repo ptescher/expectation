@@ -103,6 +103,7 @@ pub fn resolve(suite: &mut Suite, files: &[RawFile], diags: &mut Vec<Diagnostic>
                 span: rf.span.clone(),
                 expectations: vec![],
                 approval: rf.approval,
+                tags: rf.tags.clone(),
             };
             for re in &rf.expectations {
                 let id = ExpId(suite.expectations.len() as u32);
@@ -206,6 +207,7 @@ pub fn resolve(suite: &mut Suite, files: &[RawFile], diags: &mut Vec<Diagnostic>
                 span: rs.span.clone(),
                 scenarios,
                 approval: rs.approval,
+                tags: rs.tags.clone(),
             });
         }
     }
@@ -417,6 +419,7 @@ fn sections(suite: &mut Suite, files: &[RawFile], diags: &mut Vec<Diagnostic>) {
             slug,
             path: dir.clone(),
             description: header.map(|h| h.description.clone()).unwrap_or_default(),
+            tags: header.map(|h| h.tags.clone()).unwrap_or_default(),
             setup,
             setup_steps,
             follows,
@@ -1202,6 +1205,7 @@ fn expectation(
         hidden: re.hidden,
         pending: re.pending,
         approval: re.approval,
+        tags: re.tags.clone(),
     }
 }
 

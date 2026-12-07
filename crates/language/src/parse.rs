@@ -99,6 +99,8 @@ pub struct RawSection {
     pub launch: Option<(String, Span)>,
     /// `Launch[iOS]:`: how it starts on another platform.
     pub launch_variants: Vec<Variant>,
+    /// `Tags:` under it: every test in the directory has them.
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +121,8 @@ pub struct RawFeature {
     pub on: Option<Vec<(String, Span)>>,
     pub description: Vec<String>,
     pub expectations: Vec<RawExpectation>,
+    /// `Tags:` under it.
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -137,6 +141,8 @@ pub struct RawExpectation {
     pub hidden: bool,
     /// `Status: pending`.
     pub pending: bool,
+    /// `Tags:` under it.
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -149,6 +155,8 @@ pub struct RawStory {
     pub narrative: Vec<String>,
     pub description: Vec<String>,
     pub scenarios: Vec<RawScenario>,
+    /// `Tags:` under it.
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -276,6 +284,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                 description: vec![],
                 launch: None,
                 launch_variants: vec![],
+                tags: vec![],
             });
             block = Block::Section;
             continue;
@@ -299,6 +308,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                         on: None,
                         description: vec![],
                         expectations: vec![],
+                        tags: vec![],
                     });
                     Block::Feature
                 }
@@ -315,6 +325,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                             hands_over: vec![],
                             hidden: false,
                             pending: false,
+                            tags: vec![],
                         });
                         Block::Expectation
                     }
@@ -336,6 +347,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                         narrative: vec![],
                         description: vec![],
                         scenarios: vec![],
+                        tags: vec![],
                     });
                     Block::Story
                 }
@@ -485,6 +497,58 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                     )
                     .at(&span, "")
                     .help("`Section: <name>` then `Launch: run cargo run`"),
+                ),
+            }
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix("Tags:") {
+            diags.extend(trailing_comment(&span, rest, false));
+            let tags: Vec<String> = rest
+                .split(',')
+                .map(|t| t.trim().trim_start_matches('@').to_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect();
+            let well_formed = |t: &String| {
+                t.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+            };
+            if tags.is_empty() || !tags.iter().all(well_formed) {
+                diags.push(
+                    Diagnostic::error(
+                        "syntax",
+                        "`Tags:` takes words separated by commas: `Tags: smoke, checkout`",
+                    )
+                    .at(&span, "")
+                    .help("a tag is letters, digits, `-`, `_`, `.` and `/`"),
+                );
+                continue;
+            }
+            let slot = match block {
+                Block::Section => out.section.as_mut().map(|s| &mut s.tags),
+                Block::Feature => out.features.last_mut().map(|f| &mut f.tags),
+                Block::Expectation => out
+                    .features
+                    .last_mut()
+                    .and_then(|f| f.expectations.last_mut())
+                    .map(|e| &mut e.tags),
+                Block::Story => out.stories.last_mut().map(|s| &mut s.tags),
+                _ => None,
+            };
+            match slot {
+                Some(slot) => {
+                    for t in tags {
+                        if !slot.contains(&t) {
+                            slot.push(t);
+                        }
+                    }
+                }
+                None => diags.push(
+                    Diagnostic::error(
+                        "syntax",
+                        "`Tags:` goes right under a Suite, Section, Feature, Expectation or Story",
+                    )
+                    .at(&span, ""),
                 ),
             }
             continue;
