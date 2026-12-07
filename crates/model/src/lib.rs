@@ -13,7 +13,7 @@ pub mod spec;
 pub mod text;
 pub mod vocabulary;
 
-pub use condition::{Condition, Constraint, Interval};
+pub use condition::{Condition, Constraint, Interval, Mask};
 pub use diagnostic::{Diagnostic, Label, Severity, Sources, Span};
 pub use spec::{
     Approval, ExpId, Expectation, Fact, Feature, FeatureId, Keyword, Phrase, PhraseBody, PhraseId,

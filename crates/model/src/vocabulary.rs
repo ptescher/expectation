@@ -2,7 +2,7 @@
 //! happen to it. A step only means something if it is written in these terms, which is what
 //! lets two expectations be compared mechanically.
 
-use crate::condition::{Condition, Constraint, Interval};
+use crate::condition::{Condition, Constraint, Interval, Mask};
 use crate::diagnostic::Span;
 use crate::text;
 use std::fmt;
@@ -14,7 +14,7 @@ pub struct VarId(pub u32);
 pub struct EventId(pub u32);
 
 /// Most values an enumerated state can have (they're stored as a bit set).
-pub const MAX_VALUES: usize = 64;
+pub const MAX_VALUES: usize = crate::condition::Mask::BITS;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum VarKind {
@@ -171,8 +171,8 @@ impl Variable {
             return Some(t.clone());
         }
         let value = match (&self.kind, c) {
-            (VarKind::Enum(values), Constraint::OneOf(mask)) if mask.count_ones() == 1 => {
-                values[mask.trailing_zeros() as usize].clone()
+            (VarKind::Enum(values), Constraint::OneOf(mask)) if mask.count() == 1 => {
+                values[mask.first().unwrap()].clone()
             }
             (VarKind::Number { .. }, Constraint::Range(r))
                 if r.lo == r.hi && !r.lo_open && !r.hi_open =>
@@ -210,7 +210,7 @@ impl Variable {
     pub fn witness(&self, c: &Constraint) -> Option<Value> {
         match (&self.kind, c) {
             (VarKind::Enum(values), Constraint::OneOf(mask)) => (0..values.len())
-                .find(|i| mask & (1 << i) != 0)
+                .find(|&i| mask.has(i))
                 .map(|i| Value::Enum(values[i].clone())),
             (VarKind::Number { .. }, Constraint::Range(r)) if !r.is_empty() => {
                 Some(Value::Number(r.midpoint()))
@@ -224,7 +224,7 @@ impl Variable {
     pub fn admits(&self, c: &Constraint, v: &Value) -> bool {
         match (&self.kind, c, v) {
             (_, Constraint::OneOf(mask), Value::Enum(name)) => {
-                self.value_index(name).is_some_and(|i| mask & (1 << i) != 0)
+                self.value_index(name).is_some_and(|i| mask.has(i))
             }
             (VarKind::Number { min, max, .. }, Constraint::Range(r), Value::Number(x)) => {
                 let eps = (max - min) * 1e-6;
@@ -270,14 +270,14 @@ impl Variable {
     fn singular_predicate(&self, c: &Constraint) -> String {
         match (&self.kind, c) {
             (VarKind::Enum(values), Constraint::OneOf(mask)) => {
-                let named = |m: u64| -> Vec<String> {
+                let named = |m: Mask| -> Vec<String> {
                     (0..values.len())
-                        .filter(|i| m & (1 << i) != 0)
+                        .filter(|&i| m.has(i))
                         .map(|i| values[i].clone())
                         .collect()
                 };
                 let yes = named(*mask);
-                let no = named(mask_all(values.len()) & !mask);
+                let no = named(mask_all(values.len()) & !*mask);
                 if yes.is_empty() {
                     "is impossible".into()
                 } else if yes.len() > 1 && no.len() == 1 {
@@ -332,8 +332,8 @@ impl Variable {
     }
 }
 
-pub(crate) fn mask_all(n: usize) -> u64 {
-    if n >= 64 { u64::MAX } else { (1u64 << n) - 1 }
+pub(crate) fn mask_all(n: usize) -> Mask {
+    Mask::all(n)
 }
 
 #[cfg(test)]
@@ -369,6 +369,9 @@ pub struct Vocabulary {
     pub variables: Vec<Variable>,
     pub events: Vec<Event>,
     pub phrases: Vec<crate::spec::Phrase>,
+    /// The keys of states whose declaration is an error: steps about them aren't reported as
+    /// unknown as well, so one mistake is one error, not one per step that uses the word.
+    pub broken: Vec<String>,
 }
 
 impl Vocabulary {

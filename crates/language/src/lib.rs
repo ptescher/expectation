@@ -110,6 +110,8 @@ pub fn load_sources_with(
         approval::only_approved(&mut files, &mut diags);
     }
     resolve::resolve(&mut suite, &files, &mut diags);
+    // A state declared wrong is one error, not one more for every step that uses it.
+    diags.retain(|d| d.code != step::OF_BROKEN_STATE);
     Loaded {
         suite,
         diagnostics: diags,
@@ -349,11 +351,15 @@ Story: S
         );
         let var = &l.suite.vocabulary.variables[0];
         assert_eq!(
-            var.predicate(&expectation_model::Constraint::OneOf(0b011)),
+            var.predicate(&expectation_model::Constraint::OneOf(
+                expectation_model::Mask::from(0b011)
+            )),
             "is over"
         );
         assert_eq!(
-            var.predicate(&expectation_model::Constraint::OneOf(0b110)),
+            var.predicate(&expectation_model::Constraint::OneOf(
+                expectation_model::Mask::from(0b110)
+            )),
             "is not won"
         );
     }
@@ -509,7 +515,7 @@ Story: S
         assert!(never.is_invariant());
         assert_eq!(
             never.then.get(expectation_model::VarId(0)),
-            Some(&Constraint::OneOf(0b011))
+            Some(&Constraint::OneOf(expectation_model::Mask::from(0b011)))
         );
 
         let story = &s.stories[0];
@@ -1447,6 +1453,54 @@ Feature: F
         assert_eq!(
             shown("the dial is above 50 %").as_deref(),
             Some("the light is red")
+        );
+    }
+
+    fn screens(n: usize) -> String {
+        (0..n)
+            .map(|i| format!("s{i}"))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    #[test]
+    fn a_state_can_have_hundreds_of_values() {
+        let src = format!(
+            "Vocabulary:\n  State: the screen is {}\n  Event: the user goes on\nBackground:\n  Given the screen is s0\nFeature: F\n  Expectation: Far along\n    Given the screen is s199\n    When the user goes on\n    Then the screen is s200 or s255\n",
+            screens(256)
+        );
+        let l = load_sources("t", &[("t.expect", &src)]);
+        assert!(!l.has_errors(), "{}", l.render_diagnostics());
+        let e = &l.suite.expectations[0];
+        let var = &l.suite.vocabulary.variables[0];
+        assert_eq!(
+            var.predicate(e.then.get(var.id).unwrap()),
+            "is s200 or s255"
+        );
+        let too_many = src.replace(&screens(256), &screens(257));
+        let l = load_sources("t", &[("t.expect", &too_many)]);
+        assert!(
+            l.diagnostics
+                .iter()
+                .any(|d| d.code == "bad-state" && d.message.contains("at most 256"))
+        );
+    }
+
+    #[test]
+    fn a_state_declared_wrong_is_one_error_not_one_per_step() {
+        let src = "Vocabulary:\n  State: the screen is home\n  Event: the user goes on\nBackground:\n  Given the screen is home\nFeature: F\n  Expectation: One\n    Given the screen is home\n    When the user goes on\n    Then the screen is home\n  Expectation: Two\n    Given the screen is home\n    When the user goes on\n    Then the dial is up\n";
+        let l = load_sources("t", &[("t.expect", src)]);
+        // The declaration's error, and the step that is unknown for its own reasons.
+        assert_eq!(
+            error_codes(&l),
+            vec!["bad-state", "unknown-step"],
+            "{}",
+            l.render_diagnostics()
+        );
+        assert!(
+            l.diagnostics
+                .iter()
+                .any(|d| d.message.contains("the dial is up"))
         );
     }
 }

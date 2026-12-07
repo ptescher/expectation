@@ -551,6 +551,7 @@ fn vocabulary(files: &[RawFile], diags: &mut Vec<Diagnostic>) -> Vocabulary {
             let id = VarId(vocab.variables.len() as u32);
             let Ok(mut var) = step::declare_state(&d.text, &d.span, id).map_err(|e| diags.push(e))
             else {
+                vocab.broken.extend(step::declared_key(&d.text));
                 continue;
             };
             var.scope = scope.clone();

@@ -96,7 +96,7 @@ expectations in their own top-level section.
 
 | Line | Declares |
 | --- | --- |
-| `State: <subject> is <a> \| <b> \| …` | A state with named values. |
+| `State: <subject> is <a> \| <b> \| …` | A state with named values (up to 256). |
 | `State: <subject> is <min>..<max> [unit]` | A number, optionally with a unit. |
 | `Event: <phrase>` | Something that happens. |
 | `Phrase: <name>` | A step of your own, made of other steps. |
