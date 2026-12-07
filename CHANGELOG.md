@@ -16,6 +16,10 @@ and macOS and attaches them to a GitHub release
   test's result says `began restored`. See
   [Drivers](https://expectation.sim001.net/guide/drivers.html#saved-starts).
 - `expectation init [dir]` writes a starter suite that checks clean.
+- `expectation status <dir> <out-dir>` prints, as JSON, where every feature and story stands:
+  approval, pending or built, and what the saved results said. `integrations/linear` keeps a
+  Linear board in step with it. See
+  [A Linear board](https://expectation.sim001.net/guide/linear.html).
 - `expectation --help` and `--version`; `expectation-run --version`. Help that was asked for
   goes to stdout and exits 0.
 - A `#` after `Approval:`, `Status:` or `Docs:` is named as the cause of the error: the
