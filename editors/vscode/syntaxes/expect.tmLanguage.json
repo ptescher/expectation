@@ -9,6 +9,7 @@
     { "include": "#fixed" },
     { "include": "#attribute" },
     { "include": "#step" },
+    { "include": "#row" },
     { "include": "#narrative" },
     { "include": "#inline" }
   ],
@@ -19,7 +20,7 @@
       "match": "^\\s*#.*$"
     },
     "block": {
-      "match": "^\\s*(Suite|Section|Vocabulary|Background|Feature|Expectation|Story|Scenario|Term)(:)\\s*(.*)$",
+      "match": "^\\s*(Suite|Section|Vocabulary|Background|Feature|Expectation|Story|Scenario|Term|Examples)(:)\\s*(.*)$",
       "captures": {
         "1": { "name": "keyword.control.block.expect" },
         "2": { "name": "punctuation.separator.expect" },
@@ -27,7 +28,7 @@
       }
     },
     "declaration": {
-      "match": "^\\s*(State|Event|Phrase|Platform)(\\[[^\\]]*\\])?(:)\\s*(.*)$",
+      "match": "^\\s*(State|Event|Phrase|Platform group|Platform)(\\[[^\\]]*\\])?(:)\\s*(.*)$",
       "captures": {
         "1": { "name": "storage.type.expect" },
         "2": { "name": "entity.other.attribute-name.platform.expect" },
@@ -46,7 +47,7 @@
       }
     },
     "attribute": {
-      "match": "^\\s*(Say|Set|Shows|Launch|About|Overrides|Hands over to|Follows|On|Reference)(\\[[^\\]]*\\])?(:)\\s*(.*)$",
+      "match": "^\\s*(Say|Set|Shows|Launch|About|Overrides|Hands over to|Follows|On|Reference|Tags|Allow|Owner)(\\[[^\\]]*\\])?(:)\\s*(.*)$",
       "captures": {
         "1": { "name": "keyword.other.expect" },
         "2": { "name": "entity.other.attribute-name.platform.expect" },
@@ -60,6 +61,15 @@
         "1": { "name": "keyword.control.step.expect" },
         "2": { "patterns": [{ "include": "#predicate" }, { "include": "#inline" }] }
       }
+    },
+    "row": {
+      "comment": "A row of an Examples table.",
+      "begin": "^\\s*(?=\\|)",
+      "end": "$",
+      "patterns": [
+        { "name": "keyword.operator.table.expect", "match": "(?<!\\\\)\\|" },
+        { "name": "string.unquoted.cell.expect", "match": "[^|]+" }
+      ]
     },
     "narrative": {
       "match": "^\\s*(As an?|I want|So that)\\b(.*)$",

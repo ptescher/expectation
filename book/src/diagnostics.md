@@ -43,6 +43,7 @@ error[bad-value]: `boiling` isn't a value of the kettle
 | `maybe-step` | warning | Description text that looks like a misspelled step ("Gvien the kettle is off"). |
 | `says-nothing` | warning | A step that's true of every value ("off or heating" of a state with only those). |
 | `shows-what` | warning | A `Shows:` line that doesn't say which value it's for. |
+| `examples` | error / warning | An `Examples:` table that doesn't fit what it is under: a `<name>` that isn't a column, a row of the wrong length, no rows, or `Examples:` somewhere but the end of an Expectation or Story (errors); a column nothing uses (warning). |
 | `reference` | error | A term's `Reference:` that isn't a label and an `http` or `https` URL, or a second one in the same term. |
 | `unneeded-allow` | warning | An `Allow:` code that let no warning go on any platform: what it was for is gone, or the code is misspelled. |
 | `launch-in-step` | warning | A `Say:` that holds a shell command in backticks. Starting the program is not a step: put it in `Launch:` under the `Section:`. |
@@ -66,7 +67,7 @@ These warn when the manual's pages would be badly sized. The limits are constant
 
 | Code | | Means |
 | --- | --- | --- |
-| `unknown-platform` | error | A tag or `On:` naming a platform that isn't declared, or any platform in a suite that declares none. |
+| `unknown-platform` | error | A tag or `On:` naming a platform or group that isn't declared, any platform in a suite that declares none, or a `Platform group:` of platforms that aren't declared or with a name already taken. |
 | `default-platform` | error | A tag for the default platform. Write its lines plainly. |
 
 ## Conflicts and the graph

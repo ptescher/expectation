@@ -357,6 +357,8 @@ pub struct Suite {
     pub platform_about: Vec<(String, String)>,
     /// `Allow:` lines: warnings a part of the suite has decided to live with.
     pub allows: Vec<Allow>,
+    /// `Owner:` lines: who looks after each part.
+    pub owners: Vec<Owner>,
     /// The invariants' ids, worked out the first time [`Suite::invariants`] is asked: it is asked
     /// at every step of every test. A suite's expectations don't change once it is loaded.
     #[doc(hidden)]
@@ -394,10 +396,14 @@ impl Allow {
         if d.severity != crate::Severity::Warning || !self.codes.iter().any(|c| c == d.code) {
             return false;
         }
-        let Some(at) = d.labels.first().map(|l| &l.span) else {
-            return false;
-        };
-        match &self.reach {
+        d.labels.first().is_some_and(|l| self.reach.covers(&l.span))
+    }
+}
+
+impl Reach {
+    /// Is `at` a place this reaches?
+    pub fn covers(&self, at: &Span) -> bool {
+        match self {
             Reach::Directory(dir) => {
                 dir.is_empty()
                     || at
@@ -409,6 +415,38 @@ impl Allow {
                 &*at.file == file.as_str() && (*from..=*to).contains(&at.line)
             }
         }
+    }
+
+    /// Whether this is nearer what it reaches than `other`, where both reach a place: lines
+    /// nearer than a directory, fewer lines nearer than more, a deeper directory nearer than
+    /// the one it is in.
+    fn nearer_than(&self, other: &Reach) -> bool {
+        match (self, other) {
+            (Reach::Lines { from, to, .. }, Reach::Lines { from: f, to: t, .. }) => {
+                to - from < t - f
+            }
+            (Reach::Lines { .. }, Reach::Directory(_)) => true,
+            (Reach::Directory(_), Reach::Lines { .. }) => false,
+            (Reach::Directory(a), Reach::Directory(b)) => a.len() > b.len(),
+        }
+    }
+}
+
+/// `Owner: @checkout-team`: who looks after a part of the suite. The nearest one owns what is
+/// under it: an expectation's own over its feature's, a feature's over its section's.
+#[derive(Clone, Debug)]
+pub struct Owner {
+    /// As written, one or more: `@checkout, @payments`.
+    pub names: Vec<String>,
+    pub span: Span,
+    pub reach: Reach,
+}
+
+impl Owner {
+    /// Is `name` one of these (an `@` before either is ignored, as is case)?
+    pub fn is(&self, name: &str) -> bool {
+        let norm = |n: &str| n.trim().trim_start_matches('@').to_lowercase();
+        self.names.iter().any(|n| norm(n) == norm(name))
     }
 }
 
@@ -574,6 +612,28 @@ impl Suite {
             })
             .collect();
         (kept, used)
+    }
+
+    /// Who owns the place `at`: the nearest `Owner:` that reaches it.
+    pub fn owner_at(&self, at: &Span) -> Option<&Owner> {
+        let mut best: Option<&Owner> = None;
+        for o in self.owners.iter().filter(|o| o.reach.covers(at)) {
+            if best.is_none_or(|b| o.reach.nearer_than(&b.reach)) {
+                best = Some(o);
+            }
+        }
+        best
+    }
+
+    /// Every owner named anywhere, as written, in order of first appearance.
+    pub fn all_owners(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = vec![];
+        for n in self.owners.iter().flat_map(|o| &o.names) {
+            if !out.contains(&n.as_str()) {
+                out.push(n);
+            }
+        }
+        out
     }
 
     pub fn exp(&self, id: ExpId) -> &Expectation {

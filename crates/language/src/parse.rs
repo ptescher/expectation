@@ -32,6 +32,38 @@ pub struct RawFile {
     /// `Allow:` lines: the warnings they let go, and the lines they reach (`None` for the
     /// file's whole directory, under a `Section:`).
     pub allows: Vec<RawAllow>,
+    /// `Owner:` lines, reaching what an `Allow:` in the same place would.
+    pub owners: Vec<RawOwner>,
+    /// `Platform group: mobile = iOS | android`: a name for several platforms, usable wherever
+    /// one is.
+    pub platform_groups: Vec<RawGroup>,
+}
+
+/// `Owner: @checkout, @payments`.
+#[derive(Debug)]
+pub struct RawOwner {
+    pub names: Vec<String>,
+    pub span: Span,
+    /// As [`RawAllow::lines`].
+    pub lines: Option<(u32, u32)>,
+}
+
+/// `Platform group: mobile = iOS | android`.
+#[derive(Debug)]
+pub struct RawGroup {
+    pub name: String,
+    pub members: Vec<String>,
+    pub span: Span,
+}
+
+/// `Examples:` and the table under it: one copy of the expectation or story for each row,
+/// with each `<column>` in it replaced by the row's value.
+#[derive(Debug, Clone)]
+pub struct RawExamples {
+    pub span: Span,
+    pub columns: Vec<String>,
+    /// Each row's values and where it is.
+    pub rows: Vec<(Vec<String>, Span)>,
 }
 
 /// `Allow: untested, big-feature`.
@@ -143,6 +175,8 @@ pub struct RawExpectation {
     pub pending: bool,
     /// `Tags:` under it.
     pub tags: Vec<String>,
+    /// `Examples:` under it: it stands for one expectation per row.
+    pub examples: Option<RawExamples>,
 }
 
 #[derive(Debug)]
@@ -157,6 +191,8 @@ pub struct RawStory {
     pub scenarios: Vec<RawScenario>,
     /// `Tags:` under it.
     pub tags: Vec<String>,
+    /// `Examples:` under it: it stands for one story per row.
+    pub examples: Option<RawExamples>,
 }
 
 #[derive(Debug)]
@@ -188,6 +224,8 @@ enum Block {
     Story,
     Scenario,
     Term,
+    /// The table under `Examples:`, in an Expectation or a Story.
+    Examples,
 }
 
 const HEADERS: &[&str] = &[
@@ -244,7 +282,10 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
     let mut headers: Vec<(u32, bool)> = vec![];
     // The `Allow:` lines under a Feature, Expectation or Story: the header they're under, and
     // whether only the next header of any kind ends them (an Expectation).
-    let mut item_allows: Vec<(usize, u32, bool)> = vec![];
+    // `Owner:` lines go the same way (the flag says which list the index is in).
+    let mut item_allows: Vec<(bool, usize, u32, bool)> = vec![];
+    // Whose `Examples:` table the rows are in: a story's, or an expectation's.
+    let mut examples_of_story: Option<bool> = None;
     for (i, raw) in lines.iter().enumerate() {
         let span = Span::new(file, i as u32 + 1);
         let line = raw.trim();
@@ -313,7 +354,10 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                     Block::Feature
                 }
                 "Expectation:" => match out.features.last_mut() {
-                    Some(f) if matches!(block, Block::Feature | Block::Expectation) => {
+                    Some(f)
+                        if matches!(block, Block::Feature | Block::Expectation)
+                            || block == Block::Examples && examples_of_story == Some(false) =>
+                    {
                         f.expectations.push(RawExpectation {
                             approval: None,
                             name: title,
@@ -326,6 +370,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                             hidden: false,
                             pending: false,
                             tags: vec![],
+                            examples: None,
                         });
                         Block::Expectation
                     }
@@ -348,6 +393,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                         description: vec![],
                         scenarios: vec![],
                         tags: vec![],
+                        examples: None,
                     });
                     Block::Story
                 }
@@ -383,6 +429,195 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
             continue;
         }
 
+        if block == Block::Examples {
+            let table = out
+                .features
+                .last_mut()
+                .and_then(|f| f.expectations.last_mut())
+                .filter(|_| examples_of_story == Some(false))
+                .and_then(|e| e.examples.as_mut())
+                .or_else(|| {
+                    out.stories
+                        .last_mut()
+                        .filter(|_| examples_of_story == Some(true))
+                        .and_then(|s| s.examples.as_mut())
+                });
+            let (Some(table), Some(row)) = (table, cells(line)) else {
+                diags.push(
+                    Diagnostic::error(
+                        "examples",
+                        "expected a row of the Examples table: `| a | b |`",
+                    )
+                    .at(&span, "")
+                    .help("the table is the last thing in its Expectation or Story"),
+                );
+                continue;
+            };
+            if table.columns.is_empty() {
+                let mut seen: Vec<&String> = vec![];
+                for c in &row {
+                    if c.is_empty() || !is_placeholder(c) || seen.contains(&c) {
+                        diags.push(
+                            Diagnostic::error("examples", format!("`{c}` can't name a column"))
+                                .at(&span, "")
+                                .help("each column has a name of its own: letters, digits, spaces, `-` and `_`"),
+                        );
+                    }
+                    seen.push(c);
+                }
+                table.columns = row;
+            } else if row.len() != table.columns.len() {
+                diags.push(
+                    Diagnostic::error(
+                        "examples",
+                        format!(
+                            "this row has {} values for {} columns",
+                            row.len(),
+                            table.columns.len()
+                        ),
+                    )
+                    .at(&span, "")
+                    .at(&table.span, "the table"),
+                );
+            } else {
+                table.rows.push((row, span));
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Examples:") {
+            let table = RawExamples {
+                span: span.clone(),
+                columns: vec![],
+                rows: vec![],
+            };
+            let slot = match block {
+                Block::Expectation => {
+                    examples_of_story = Some(false);
+                    out.features
+                        .last_mut()
+                        .and_then(|f| f.expectations.last_mut())
+                        .map(|e| &mut e.examples)
+                }
+                Block::Story | Block::Scenario => {
+                    examples_of_story = Some(true);
+                    out.stories.last_mut().map(|s| &mut s.examples)
+                }
+                _ => None,
+            };
+            if !rest.trim().is_empty() {
+                diags.push(
+                    Diagnostic::error(
+                        "examples",
+                        "`Examples:` is a line of its own; the table goes under it",
+                    )
+                    .at(&span, ""),
+                );
+            }
+            match slot {
+                Some(slot) if slot.is_none() => {
+                    *slot = Some(table);
+                    block = Block::Examples;
+                }
+                Some(_) => diags.push(
+                    Diagnostic::error(
+                        "examples",
+                        "an Expectation or Story has one `Examples:` table",
+                    )
+                    .at(&span, ""),
+                ),
+                None => diags.push(
+                    Diagnostic::error(
+                        "examples",
+                        "`Examples:` goes at the end of an Expectation or Story",
+                    )
+                    .at(&span, ""),
+                ),
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Owner:") {
+            diags.extend(trailing_comment(&span, rest, false));
+            let names: Vec<String> = rest
+                .split(',')
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .collect();
+            if names.is_empty() || names.iter().any(|n| n.contains(char::is_whitespace)) {
+                diags.push(
+                    Diagnostic::error(
+                        "syntax",
+                        "`Owner:` names who looks after this, separated by commas: `Owner: @checkout`",
+                    )
+                    .at(&span, ""),
+                );
+                continue;
+            }
+            let lines = match block {
+                Block::Section => None,
+                Block::Feature | Block::Expectation | Block::Story => {
+                    Some((headers.last().map_or(1, |h| h.0), u32::MAX))
+                }
+                _ => {
+                    diags.push(
+                        Diagnostic::error(
+                            "syntax",
+                            "`Owner:` goes right under a Suite, Section, Feature, Expectation or Story",
+                        )
+                        .at(&span, ""),
+                    );
+                    continue;
+                }
+            };
+            if let Some(prev) = out
+                .owners
+                .iter()
+                .find(|o| o.lines.map(|l| l.0) == lines.map(|l| l.0))
+            {
+                diags.push(
+                    Diagnostic::error("syntax", "one `Owner:` line says who owns this")
+                        .at(&span, "")
+                        .at(&prev.span, "the first")
+                        .help("name them all on one line: `Owner: @checkout, @payments`"),
+                );
+                continue;
+            }
+            if let Some((start, _)) = lines {
+                item_allows.push((true, out.owners.len(), start, block == Block::Expectation));
+            }
+            out.owners.push(RawOwner { names, span, lines });
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Platform group:") {
+            diags.extend(trailing_comment(&span, rest, false));
+            if block != Block::Vocabulary {
+                diags.push(
+                    Diagnostic::error("syntax", "`Platform group:` belongs in a Vocabulary block")
+                        .at(&span, ""),
+                );
+                continue;
+            }
+            match rest.split_once('=') {
+                Some((name, members)) if !name.trim().is_empty() => {
+                    out.platform_groups.push(RawGroup {
+                        name: name.trim().to_string(),
+                        members: members
+                            .split('|')
+                            .map(|m| m.trim().to_string())
+                            .filter(|m| !m.is_empty())
+                            .collect(),
+                        span,
+                    })
+                }
+                _ => diags.push(
+                    Diagnostic::error(
+                        "syntax",
+                        "`Platform group:` names a group and its platforms: `Platform group: mobile = iOS | android`",
+                    )
+                    .at(&span, ""),
+                ),
+            }
+            continue;
+        }
         if let Some(rest) = line.strip_prefix("Scopes:") {
             if block != Block::Vocabulary {
                 diags.push(
@@ -584,7 +819,7 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
                 }),
                 Block::Feature | Block::Expectation | Block::Story => {
                     let start = headers.last().map_or(1, |h| h.0);
-                    item_allows.push((out.allows.len(), start, block == Block::Expectation));
+                    item_allows.push((false, out.allows.len(), start, block == Block::Expectation));
                     out.allows.push(RawAllow {
                         codes,
                         span,
@@ -997,16 +1232,282 @@ pub fn parse(file: &str, text: &str, diags: &mut Vec<Diagnostic>) -> RawFile {
         }
     }
     // An item's `Allow:` reaches the line before the next header that isn't inside it.
-    for (a, start, innermost) in item_allows {
+    for (owner, a, start, innermost) in item_allows {
         let end = headers
             .iter()
             .find(|(line, inside)| *line > start && (innermost || !inside))
             .map_or(u32::MAX, |(line, _)| line - 1);
-        if let Some((_, to)) = &mut out.allows[a].lines {
+        let lines = if owner {
+            &mut out.owners[a].lines
+        } else {
+            &mut out.allows[a].lines
+        };
+        if let Some((_, to)) = lines {
             *to = end;
         }
     }
+    expand_examples(&mut out, diags);
     out
+}
+
+/// The cells of a table row, `| a | b |`: split at each `|` not escaped as `\|`.
+fn cells(line: &str) -> Option<Vec<String>> {
+    let inner = line.strip_prefix('|')?.trim_end();
+    let inner = inner.strip_suffix('|').filter(|i| !i.ends_with('\\'))?;
+    let mut out = vec![String::new()];
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                out.last_mut().unwrap().push('|');
+                chars.next();
+            }
+            '|' => out.push(String::new()),
+            c => out.last_mut().unwrap().push(c),
+        }
+    }
+    Some(out.into_iter().map(|c| c.trim().to_string()).collect())
+}
+
+/// `text` with each `<column>` replaced by the row's value; `None` (and the column's name) when
+/// it names a column the table doesn't have.
+fn fill(text: &str, columns: &[String], row: &[String]) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        let Some(close) = rest[open..].find('>') else {
+            break;
+        };
+        let name = &rest[open + 1..open + close];
+        out.push_str(&rest[..open]);
+        match columns.iter().position(|c| c == name) {
+            Some(i) => out.push_str(&row[i]),
+            None if is_placeholder(name) => return Err(name.to_string()),
+            None => out.push_str(&rest[open..=open + close]),
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Whether `<name>` reads as a column's name rather than text that has angle brackets in it.
+fn is_placeholder(name: &str) -> bool {
+    !name.is_empty()
+        && name.trim() == name
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+}
+
+/// Each expectation and story with `Examples:` becomes one per row. The title says which row:
+/// its `<column>`s are filled in, or the row's values follow it in brackets. Each copy is where
+/// its row is, so what is said about one points there; steps that use a column point at the
+/// row too, and the rest at the step.
+fn expand_examples(out: &mut RawFile, diags: &mut Vec<Diagnostic>) {
+    struct Copy<'a> {
+        table: &'a RawExamples,
+        row: &'a [String],
+        at: &'a Span,
+        bad: Vec<(String, Span)>,
+    }
+    impl Copy<'_> {
+        fn text(&mut self, text: &str, span: &Span) -> String {
+            fill(text, &self.table.columns, self.row).unwrap_or_else(|name| {
+                if !self.bad.iter().any(|(n, _)| *n == name) {
+                    self.bad.push((name, span.clone()));
+                }
+                text.to_string()
+            })
+        }
+        fn step(&mut self, s: &RawStep) -> RawStep {
+            let text = self.text(&s.text, &s.span);
+            RawStep {
+                keyword: s.keyword,
+                span: if text == s.text {
+                    s.span.clone()
+                } else {
+                    self.at.clone()
+                },
+                text,
+            }
+        }
+        fn title(&mut self, name: &str, span: &Span) -> String {
+            let filled = self.text(name, span);
+            if filled != name {
+                filled
+            } else {
+                format!("{name} ({})", self.row.join(", "))
+            }
+        }
+        fn lines(&mut self, lines: &[String], span: &Span) -> Vec<String> {
+            lines.iter().map(|l| self.text(l, span)).collect()
+        }
+        fn report(self, diags: &mut Vec<Diagnostic>) {
+            for (name, span) in self.bad {
+                diags.push(
+                    Diagnostic::error("examples", format!("the Examples have no column `{name}`"))
+                        .at(&span, "")
+                        .at(&self.table.span, "the table")
+                        .help(format!(
+                            "its columns are {}",
+                            self.table
+                                .columns
+                                .iter()
+                                .map(|c| format!("`{c}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )),
+                );
+            }
+        }
+    }
+    // A table that can't be read stands for nothing; the error says why.
+    let usable = |t: &RawExamples, texts: Vec<&str>, diags: &mut Vec<Diagnostic>| -> bool {
+        for c in &t.columns {
+            let mark = format!("<{c}>");
+            if !texts.iter().any(|x| x.contains(&mark)) {
+                diags.push(
+                    Diagnostic::warning(
+                        "examples",
+                        format!("nothing says `<{c}>`, so the column `{c}` changes nothing"),
+                    )
+                    .at(&t.span, "")
+                    .help(format!("use `<{c}>` in a step, or take the column out")),
+                );
+            }
+        }
+        if t.rows.is_empty() {
+            diags.push(
+                Diagnostic::error(
+                    "examples",
+                    "`Examples:` needs a table: a row of column names, then a row for each example",
+                )
+                .at(&t.span, "")
+                .help("| plan  | price |\n| basic | low   |"),
+            );
+            return false;
+        }
+        true
+    };
+    for f in &mut out.features {
+        let mut expanded = vec![];
+        for e in std::mem::take(&mut f.expectations) {
+            let Some(table) = e.examples.clone() else {
+                expanded.push(e);
+                continue;
+            };
+            let texts = std::iter::once(e.name.as_str())
+                .chain(e.description.iter().map(String::as_str))
+                .chain(e.steps.iter().chain(&e.hands_over).map(|s| s.text.as_str()))
+                .chain(e.overrides.iter().map(|(o, _)| o.as_str()))
+                .collect();
+            if !usable(&table, texts, diags) {
+                continue;
+            }
+            let mut first_bad = true;
+            for (row, at) in &table.rows {
+                let mut c = Copy {
+                    table: &table,
+                    row,
+                    at,
+                    bad: vec![],
+                };
+                let copy = RawExpectation {
+                    approval: e.approval,
+                    name: c.title(&e.name, &e.span),
+                    span: at.clone(),
+                    on: e.on.clone(),
+                    description: c.lines(&e.description, &e.span),
+                    steps: e.steps.iter().map(|s| c.step(s)).collect(),
+                    overrides: e
+                        .overrides
+                        .iter()
+                        .map(|(o, s)| (c.text(o, s), s.clone()))
+                        .collect(),
+                    hands_over: e.hands_over.iter().map(|s| c.step(s)).collect(),
+                    hidden: e.hidden,
+                    pending: e.pending,
+                    tags: e.tags.clone(),
+                    examples: None,
+                };
+                // A missing column is the same mistake in every row: say it once.
+                if std::mem::take(&mut first_bad) {
+                    c.report(diags);
+                }
+                expanded.push(copy);
+            }
+        }
+        f.expectations = expanded;
+    }
+    let mut stories = vec![];
+    for st in std::mem::take(&mut out.stories) {
+        let Some(table) = st.examples.clone() else {
+            stories.push(st);
+            continue;
+        };
+        let texts = std::iter::once(st.name.as_str())
+            .chain(
+                st.narrative
+                    .iter()
+                    .chain(&st.description)
+                    .map(String::as_str),
+            )
+            .chain(st.scenarios.iter().flat_map(|sc| {
+                std::iter::once(sc.name.as_str())
+                    .chain(sc.description.iter().map(String::as_str))
+                    .chain(sc.steps.iter().map(|s| s.text.as_str()))
+            }))
+            .collect();
+        if !usable(&table, texts, diags) {
+            continue;
+        }
+        let mut first_bad = true;
+        for (row, at) in &table.rows {
+            let mut c = Copy {
+                table: &table,
+                row,
+                at,
+                bad: vec![],
+            };
+            let name = c.title(&st.name, &st.span);
+            let scenarios = st
+                .scenarios
+                .iter()
+                .map(|sc| RawScenario {
+                    // A story's lone scenario is named after it, so it follows the story's.
+                    name: if sc.name == st.name {
+                        name.clone()
+                    } else {
+                        c.text(&sc.name, &sc.span)
+                    },
+                    span: if sc.span == st.span {
+                        at.clone()
+                    } else {
+                        sc.span.clone()
+                    },
+                    description: c.lines(&sc.description, &sc.span),
+                    steps: sc.steps.iter().map(|s| c.step(s)).collect(),
+                })
+                .collect();
+            let copy = RawStory {
+                approval: st.approval,
+                name,
+                span: at.clone(),
+                on: st.on.clone(),
+                narrative: c.lines(&st.narrative, &st.span),
+                description: c.lines(&st.description, &st.span),
+                scenarios,
+                tags: st.tags.clone(),
+                examples: None,
+            };
+            if std::mem::take(&mut first_bad) {
+                c.report(diags);
+            }
+            stories.push(copy);
+        }
+    }
+    out.stories = stories;
 }
 
 /// Whether a `Scenario:` comes after line `i` before the next block: the story it is in has

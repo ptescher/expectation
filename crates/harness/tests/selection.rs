@@ -20,6 +20,7 @@ Background:
 const SWITCH: &str = "
 Section: Switch
   Tags: smoke
+  Owner: @hardware
 Feature: Switch
   Expectation: Flipping turns it on
     Given the lamp is off
@@ -41,6 +42,7 @@ Feature: Dimmer
     Then the dimmer is high
   Expectation: Turning it again keeps it bright
     Tags: Edge
+    Owner: @dimmers
     Given the dimmer is high
     When the user turns the dimmer
     Then the dimmer is high
@@ -145,6 +147,35 @@ fn a_selection_narrows_by_each_kind_it_names() {
     s.tags = vec![];
     s.sections = vec!["Nope".into()];
     assert!(s.choose(&a.suite, &a.plans).is_err());
+}
+
+#[test]
+fn a_team_runs_the_tests_it_owns() {
+    let a = lamp();
+    let owned = |o: &str| {
+        titles(
+            &a,
+            Selection {
+                owners: vec![o.into()],
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(owned("@hardware"), vec!["Light"]);
+    // The `@` may be left out; the expectation's own owner, not its section's.
+    let dimmers = owned("dimmers");
+    assert!(!dimmers.is_empty());
+    assert!(
+        dimmers.iter().all(|t| t.contains("Turning it again")),
+        "{dimmers:?}"
+    );
+    let err = Selection {
+        owners: vec!["@hardwear".into()],
+        ..Default::default()
+    }
+    .choose(&a.suite, &a.plans)
+    .unwrap_err();
+    assert!(err.contains("@hardware"), "{err}");
 }
 
 #[test]

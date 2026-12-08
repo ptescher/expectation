@@ -130,6 +130,22 @@ pub fn load_sources_with(
             });
         }
     }
+    for f in &files {
+        for o in &f.owners {
+            suite.owners.push(expectation_model::Owner {
+                names: o.names.clone(),
+                span: o.span.clone(),
+                reach: match o.lines {
+                    None => expectation_model::Reach::Directory(f.dir.clone()),
+                    Some((from, to)) => expectation_model::Reach::Lines {
+                        file: o.span.file.to_string(),
+                        from,
+                        to,
+                    },
+                },
+            });
+        }
+    }
     Loaded {
         suite,
         diagnostics: diags,
@@ -1558,5 +1574,202 @@ Feature: F
             )],
         );
         assert_eq!(error_codes(&bad), vec!["syntax", "syntax"]);
+    }
+
+    const PLANS: &str = "Vocabulary:
+  State: the plan is basic | pro | team
+  State: the price is low | high
+  Event: the user opens checkout
+Background:
+  Given the plan is basic
+  And the price is low
+";
+
+    #[test]
+    fn examples_make_one_expectation_or_story_per_row() {
+        let src = format!(
+            "{PLANS}Feature: Prices
+  Expectation: The <plan> plan's price
+    Given the plan is <plan>
+    When the user opens checkout
+    Then the price is <price>
+    Examples:
+      | plan  | price |
+      | pro   | high  |
+      | team  | high  |
+  Expectation: Checking out keeps the plan
+    Given the plan is <plan>
+    When the user opens checkout
+    Then the plan is <plan>
+    Examples:
+      | plan |
+      | pro  |
+Story: Paying for <plan>
+  Given the plan is <plan>
+  When the user opens checkout
+  Then the price is <price>
+  Examples:
+    | plan | price |
+    | pro  | high  |
+    | team | high  |
+"
+        );
+        let l = load_sources("t", &[("t.expect", &src)]);
+        assert!(!l.has_errors(), "{}", l.render_diagnostics());
+        let names: Vec<(&str, u32)> = l
+            .suite
+            .expectations
+            .iter()
+            .map(|e| (e.name.as_str(), e.span.line))
+            .collect();
+        // Named by filling in the title, or by the row after it; each is where its row is.
+        assert_eq!(
+            names,
+            vec![
+                ("The pro plan's price", 15),
+                ("The team plan's price", 16),
+                ("Checking out keeps the plan (pro)", 23),
+            ]
+        );
+        let stories: Vec<&str> = l.suite.stories.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(stories, vec!["Paying for pro", "Paying for team"]);
+        assert_eq!(l.suite.stories[1].scenarios[0].name, "Paying for team");
+    }
+
+    #[test]
+    fn a_table_that_does_not_fit_its_steps_says_so() {
+        let load = |table: &str| {
+            let src = format!(
+                "{PLANS}Feature: Prices
+  Expectation: The <plan> plan's price
+    Given the plan is <plan>
+    When the user opens checkout
+    Then the price is <cost>
+    Examples:
+{table}"
+            );
+            load_sources("t", &[("t.expect", &src)])
+        };
+        // A column the steps don't have: said once, not once per row.
+        let l = load("      | plan | price |\n      | pro  | high  |\n      | team | high  |\n");
+        let missing: Vec<&str> = l
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "examples")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            missing,
+            vec![
+                "nothing says `<price>`, so the column `price` changes nothing",
+                "the Examples have no column `cost`",
+            ],
+            "{}",
+            l.render_diagnostics()
+        );
+        // A row too short, and a table with no rows.
+        let l = load("      | plan | cost |\n      | pro |\n");
+        assert!(
+            l.diagnostics
+                .iter()
+                .any(|d| d.message == "this row has 1 values for 2 columns")
+        );
+        assert!(
+            l.diagnostics
+                .iter()
+                .any(|d| d.message.starts_with("`Examples:` needs a table"))
+        );
+        // A bad value in a row points at the row.
+        let l = load("      | plan | cost |\n      | pro  | free |\n");
+        let bad = l.diagnostics.iter().find(|d| d.is_error()).unwrap();
+        assert_eq!(bad.labels[0].span.line, 15, "{}", l.render_diagnostics());
+    }
+
+    #[test]
+    fn a_platform_group_stands_for_its_platforms() {
+        let src = "Vocabulary:
+  Platform: web | iOS | android
+  Platform group: mobile = iOS | android
+  State: the door is locked | unlocked
+  Event: the user unlocks the door
+    Say: click UNLOCK
+    Say[mobile]: tap UNLOCK
+    Say[android]: press UNLOCK
+Background:
+  Given the door is locked
+Feature: Touch
+  On: mobile
+  Expectation: Unlocking
+    Given the door is locked
+    When the user unlocks the door
+    Then the door is unlocked
+";
+        let read = |p: Option<&str>| {
+            let l = load_sources_for("t", &[("t.expect", src)], p);
+            assert!(!l.has_errors(), "{}", l.render_diagnostics());
+            (
+                l.suite.vocabulary.events[0].say.clone().unwrap(),
+                l.suite.expectations.len(),
+            )
+        };
+        assert_eq!(read(None), ("click UNLOCK".into(), 0));
+        assert_eq!(read(Some("iOS")), ("tap UNLOCK".into(), 1));
+        // A platform's own line beats its group's.
+        assert_eq!(read(Some("android")), ("press UNLOCK".into(), 1));
+
+        // A group with the default in it applies there too.
+        let touch = src.replace("Say[mobile]", "Say[touch]").replace(
+            "  State: the door",
+            "  Platform group: touch = web | iOS\n  State: the door",
+        );
+        let l = load_sources("t", &[("t.expect", &touch)]);
+        assert!(!l.has_errors(), "{}", l.render_diagnostics());
+        assert_eq!(
+            l.suite.vocabulary.events[0].say.as_deref(),
+            Some("tap UNLOCK")
+        );
+
+        let bad = src.replace("iOS | android\n  State", "iOS | windows\n  State");
+        let l = load_sources("t", &[("t.expect", &bad)]);
+        assert!(
+            l.diagnostics
+                .iter()
+                .any(|d| d.message == "no platform called `windows`"),
+            "{}",
+            l.render_diagnostics()
+        );
+    }
+
+    #[test]
+    fn the_nearest_owner_owns_what_is_under_it() {
+        let root = "Suite: Shop\n  Owner: @web-platform\nVocabulary:\n  State: the cart is empty | full\n  Event: the user adds\n";
+        let cart = "Section: Cart\n  Owner: @checkout\nFeature: Adding\n  Expectation: Adding fills it\n    When the user adds\n    Then the cart is full\n  Expectation: Adding again\n    Owner: @cart-team, @checkout\n    Given the cart is full\n    When the user adds\n    Then the cart is full\n";
+        let l = load_sources("t", &[("shop.expect", root), ("cart/c.expect", cart)]);
+        assert!(!l.has_errors(), "{}", l.render_diagnostics());
+        let owner = |name: &str| {
+            let e = l
+                .suite
+                .expectations
+                .iter()
+                .find(|e| e.name == name)
+                .unwrap();
+            l.suite.owner_at(&e.span).unwrap().names.join(" ")
+        };
+        assert_eq!(owner("Adding fills it"), "@checkout");
+        assert_eq!(owner("Adding again"), "@cart-team @checkout");
+        assert_eq!(
+            l.suite
+                .owner_at(&l.suite.vocabulary.events[0].span)
+                .unwrap()
+                .names,
+            vec!["@web-platform"]
+        );
+        assert_eq!(
+            l.suite.all_owners(),
+            vec!["@web-platform", "@checkout", "@cart-team"]
+        );
+        let twice = cart.replace("Owner: @checkout\n", "Owner: @checkout\n  Owner: @cart\n");
+        let l = load_sources("t", &[("shop.expect", root), ("cart/c.expect", &twice)]);
+        assert_eq!(error_codes(&l), vec!["syntax"]);
     }
 }

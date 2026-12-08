@@ -16,8 +16,8 @@ pub mod vocabulary;
 pub use condition::{Condition, Constraint, Interval, Mask};
 pub use diagnostic::{Diagnostic, Label, Severity, Sources, Span};
 pub use spec::{
-    Allow, Approval, ExpId, Expectation, Fact, Feature, FeatureId, Keyword, Phrase, PhraseBody,
-    PhraseId, Reach, Reference, Said, Scenario, Section, SectionId, Shift, StepText, Story,
-    StoryId, StoryStep, Suite, Tagged, Term, Trigger,
+    Allow, Approval, ExpId, Expectation, Fact, Feature, FeatureId, Keyword, Owner, Phrase,
+    PhraseBody, PhraseId, Reach, Reference, Said, Scenario, Section, SectionId, Shift, StepText,
+    Story, StoryId, StoryStep, Suite, Tagged, Term, Trigger,
 };
 pub use vocabulary::{Event, EventId, Value, VarId, VarKind, Variable, Vocabulary};

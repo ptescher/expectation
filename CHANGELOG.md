@@ -20,6 +20,13 @@ and macOS and attaches them to a GitHub release
   `expectation-run --section/--tag/--skip-tag/--grep`, `expectation plan --list` with the same,
   and `Acceptance::select`. A partial run keeps the results the runner saved for the other
   tests.
+- `Examples:` at the end of an Expectation or Story: one copy for each row of the table, with
+  each `<column>` filled in.
+- `Owner:` under a Suite, Section, Feature, Expectation or Story says who looks after it.
+  `expectation check --owner`, `expectation-run --owner` and `expectation plan --owner` keep to
+  what an owner owns; `check --format json` and `expectation status` say who owns each thing.
+- `Platform group: mobile = iOS | android` names several platforms, for `On:` and `Say[mobile]:`
+  and the other platform tags.
 - States can have up to 256 values.
 - `search-limit`: a top-level section whose search stopped before reaching some of its
   expectations says so, instead of `unreachable` quietly being skipped for the whole suite.
