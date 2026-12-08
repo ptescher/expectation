@@ -4,8 +4,8 @@
 
 use expectation_graph::Analysis;
 use expectation_language::Loaded;
-use expectation_model::diagnostic::{has_errors, render_all};
-use expectation_model::{Diagnostic, Suite};
+use expectation_model::diagnostic::{has_errors, json_string, render_all};
+use expectation_model::{Diagnostic, Severity, Span, Suite};
 use expectation_story::{Because, Plan};
 use std::path::Path;
 use std::process::exit;
@@ -17,17 +17,23 @@ usage: expectation <command> <suite-dir> [options]
 commands:
   init  [dir]               write a starter suite to <dir> (default: expectations) that checks
                             clean, to edit into your own; refuses a directory that has a suite
-  check <dir>               check the vocabulary, conflicts, overrides and stories
+  check <dir> [--allow <codes>]... [--strict] [--format text|json|github]
+                            check the vocabulary, conflicts, overrides and stories, as every
+                            platform reads the suite (each problem once); --allow lets warnings
+                            with these codes go, --strict fails on warnings too, --format json
+                            or github prints them for tools or as pull-request annotations
   graph <dir> [--dot]       print the flow DAG as Mermaid, or Graphviz DOT
   states <dir> [--by <states>] [--dot]
                             print the map of the app's states and the moves between them, as
                             a Mermaid state diagram or Graphviz DOT; --by names the states that
                             tell them apart, comma separated (default: every enumerated one)
-  plan  <dir> [--coverage] [--state-pictures]
+  plan  <dir> [--coverage] [--state-pictures] [--list]
+        [--section <name|dir>]... [--tag <tag>]... [--skip-tag <tag>]... [--grep <text>]...
                             print the acceptance tests the stories compile to
                             (--coverage adds generated tests for untested expectations,
                             --state-pictures the ones that visit a state for the state map's
-                            picture of it)
+                            picture of it); --list prints just their titles and tags; the
+                            others choose tests as expectation-run does
   status <dir> <out-dir> [--results <dir>]
                             print as JSON where every feature and story stands: approved or
                             not, pending or built, and what the tests the runs saved in
@@ -82,6 +88,40 @@ fn load_platform(dir: &str, platform: Option<&str>) -> Checked {
 
 /// As `load_platform`; `approved_only` keeps just what the suite marks `Approval: approved`.
 fn load_platform_with(dir: &str, platform: Option<&str>, approved_only: bool) -> Checked {
+    match try_load(dir, platform, approved_only) {
+        Ok(c) => c,
+        Err(unread) => {
+            let (suite, diagnostics) = *unread;
+            eprint!("{}", render_all(&diagnostics, &suite.sources));
+            if approved_only {
+                eprintln!(
+                    "note: --approved-only leaves out what isn't marked `Approval: approved`"
+                );
+            }
+            exit(1);
+        }
+    }
+}
+
+/// A suite whose language has errors: as far as it was read, and its diagnostics.
+type Unread = Box<(Suite, Vec<Diagnostic>)>;
+
+/// How many warnings each code of each `Allow:` let go (see `Suite::allowed`).
+type AllowCounts = Vec<Vec<usize>>;
+
+/// The suite read for `platform`, analysed and planned, with every diagnostic but the warnings
+/// its `Allow:` lines let go; or, if the language has errors, the suite as far as it was read
+/// and those diagnostics.
+fn try_load(dir: &str, platform: Option<&str>, approved_only: bool) -> Result<Checked, Unread> {
+    try_load_counting(dir, platform, approved_only).map(|(c, _)| c)
+}
+
+/// As `try_load`, with how many warnings each of the suite's `Allow:` lines let go.
+fn try_load_counting(
+    dir: &str,
+    platform: Option<&str>,
+    approved_only: bool,
+) -> Result<(Checked, AllowCounts), Unread> {
     let Loaded {
         suite,
         mut diagnostics,
@@ -91,11 +131,8 @@ fn load_platform_with(dir: &str, platform: Option<&str>, approved_only: bool) ->
             exit(2)
         });
     if has_errors(&diagnostics) {
-        eprint!("{}", render_all(&diagnostics, &suite.sources));
-        if approved_only {
-            eprintln!("note: --approved-only leaves out what isn't marked `Approval: approved`");
-        }
-        exit(1);
+        let (kept, _) = suite.allowed(diagnostics);
+        return Err(Box::new((suite, kept)));
     }
     let analysis = expectation_graph::analyze(&suite);
     diagnostics.extend(analysis.diagnostics.iter().cloned());
@@ -106,12 +143,16 @@ fn load_platform_with(dir: &str, platform: Option<&str>, approved_only: bool) ->
         &analysis,
         &planned.plans,
     ));
-    Checked {
-        suite,
-        analysis,
-        plans: planned.plans,
-        diagnostics,
-    }
+    let (diagnostics, used) = suite.allowed(diagnostics);
+    Ok((
+        Checked {
+            suite,
+            analysis,
+            plans: planned.plans,
+            diagnostics,
+        },
+        used,
+    ))
 }
 
 /// Runs the command with the process's arguments, and exits with its status: 0, 1 for errors in
@@ -160,6 +201,35 @@ pub fn main() {
         sections.push(v);
     }
     let base_url = take("--base-url");
+    // Choosing tests: `--tag`, `--skip-tag` and `--grep` may be given more than once.
+    let (mut tags, mut skip_tags, mut titles) = (vec![], vec![], vec![]);
+    while let Some(v) = take("--tag") {
+        tags.push(v);
+    }
+    while let Some(v) = take("--skip-tag") {
+        skip_tags.push(v);
+    }
+    while let Some(v) = take("--grep") {
+        titles.push(v);
+    }
+    // `--allow` may be given more than once, and takes codes separated by commas.
+    let mut check_allow = vec![];
+    while let Some(v) = take("--allow") {
+        check_allow.extend(
+            v.split(',')
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty()),
+        );
+    }
+    let check_format = match take("--format").as_deref() {
+        None | Some("text") => Format::Text,
+        Some("json") => Format::Json,
+        Some("github") => Format::Github,
+        Some(other) => {
+            eprintln!("error: --format is text, json or github, not {other}");
+            exit(2)
+        }
+    };
     let approved_only = args.iter().any(|a| a == "--approved-only");
     let reader = args.iter().any(|a| a == "--reader");
     let flag = |f: &str| args.iter().any(|a| a == f);
@@ -173,11 +243,14 @@ pub fn main() {
         ["init", dir] => init(dir),
         ["check", dir] => {
             // Every platform the suite declares reads as a suite of its own, and must check clean.
-            let platforms = load(dir).suite.platforms;
-            check(dir, None);
-            for p in platforms.iter().skip(1) {
-                check(dir, Some(p));
-            }
+            check(
+                dir,
+                &CheckOptions {
+                    allow: check_allow,
+                    strict: flag("--strict"),
+                    format: check_format,
+                },
+            );
         }
         ["graph", dir] => {
             let c = load(dir);
@@ -222,8 +295,29 @@ pub fn main() {
                 let visits = expectation_story::visit_plans(&c.suite, &c.analysis, &c.plans);
                 c.plans.extend(visits);
             }
-            for p in &c.plans {
-                print_plan(&c.suite, p);
+            let selection = expectation_story::Selection {
+                sections: sections.clone(),
+                tags: tags.clone(),
+                skip_tags: skip_tags.clone(),
+                titles: titles.clone(),
+            };
+            let chosen = selection.choose(&c.suite, &c.plans).unwrap_or_else(|e| {
+                eprintln!("error: {e}");
+                exit(2)
+            });
+            if flag("--list") {
+                for (p, _) in c.plans.iter().zip(&chosen).filter(|(_, k)| **k) {
+                    let tags = expectation_story::plan_tags(&c.suite, p);
+                    if tags.is_empty() {
+                        println!("{}", p.title);
+                    } else {
+                        println!("{}  [{}]", p.title, tags.join(", "));
+                    }
+                }
+            } else {
+                for (p, _) in c.plans.iter().zip(&chosen).filter(|(_, k)| **k) {
+                    print_plan(&c.suite, p);
+                }
             }
         }
         ["status", dir, out] => status(dir, out, results),
@@ -572,11 +666,200 @@ fn states_by(suite: &Suite, by: Option<&str>) -> Vec<expectation_model::VarId> {
         .collect()
 }
 
-fn check(dir: &str, platform: Option<&str>) {
-    let c = load_platform(dir, platform);
-    if !c.diagnostics.is_empty() {
-        eprint!("{}", render_all(&c.diagnostics, &c.suite.sources));
+/// How `check` prints what it finds.
+#[derive(Clone, Copy, PartialEq)]
+enum Format {
+    Text,
+    Json,
+    Github,
+}
+
+struct CheckOptions {
+    /// Warning codes `--allow` lets go everywhere.
+    allow: Vec<String>,
+    /// `--strict`: a warning fails the check too.
+    strict: bool,
+    format: Format,
+}
+
+/// One diagnostic as `check` reports it: once, with the platforms it came up on.
+struct Found {
+    diagnostic: Diagnostic,
+    platforms: Vec<String>,
+}
+
+/// Checks the suite as every platform reads it. A diagnostic that comes up on several is
+/// reported once; one that comes up on only some says which.
+fn check(dir: &str, o: &CheckOptions) {
+    let mut first = Some(try_load_counting(dir, None, false));
+    let declared = match first.as_ref().unwrap() {
+        Ok((c, _)) => c.suite.platforms.clone(),
+        Err(unread) => unread.0.platforms.clone(),
+    };
+    let allows = match first.as_ref().unwrap() {
+        Ok((c, _)) => c.suite.allows.clone(),
+        Err(unread) => unread.0.allows.clone(),
+    };
+    let readings: Vec<Option<String>> = std::iter::once(None)
+        .chain(declared.iter().skip(1).cloned().map(Some))
+        .collect();
+    let label = |p: &Option<String>| {
+        p.clone()
+            .or_else(|| declared.first().cloned())
+            .unwrap_or_default()
+    };
+
+    let mut found: Vec<Found> = vec![];
+    let mut index: std::collections::HashMap<(String, &'static str, String, Option<Span>), usize> =
+        Default::default();
+    let mut summaries = vec![];
+    let mut used: AllowCounts = vec![];
+    let mut sources = expectation_model::Sources::default();
+    let mut complete = true;
+    for platform in &readings {
+        let loaded = match first.take() {
+            Some(l) => l,
+            None => try_load_counting(dir, platform.as_deref(), false),
+        };
+        let diagnostics = match loaded {
+            Ok((c, u)) => {
+                merge_used(&mut used, &u);
+                summaries.push(summary(&c, platform.as_deref()));
+                sources = c.suite.sources;
+                c.diagnostics
+            }
+            Err(unread) => {
+                let (s, d) = *unread;
+                complete = false;
+                sources = s.sources;
+                d
+            }
+        };
+        for d in diagnostics {
+            if d.severity == Severity::Warning && o.allow.iter().any(|a| a == d.code) {
+                continue;
+            }
+            let key = (
+                d.message.clone(),
+                d.code,
+                d.help.clone().unwrap_or_default(),
+                d.labels.first().map(|l| l.span.clone()),
+            );
+            match index.get(&key) {
+                Some(&k) => found[k].platforms.push(label(platform)),
+                None => {
+                    index.insert(key, found.len());
+                    found.push(Found {
+                        diagnostic: d,
+                        platforms: vec![label(platform)],
+                    });
+                }
+            }
+        }
     }
+    // An `Allow:` that let nothing go on any platform is out of date, or names a code that
+    // doesn't exist. Only known when every platform read without errors.
+    if complete && !o.allow.iter().any(|c| c == "unneeded-allow") {
+        for (i, a) in allows.iter().enumerate() {
+            let idle: Vec<&str> = a
+                .codes
+                .iter()
+                .enumerate()
+                .filter(|(c, _)| used.get(i).and_then(|u| u.get(*c)).copied().unwrap_or(0) == 0)
+                .map(|(_, code)| code.as_str())
+                .collect();
+            if idle.is_empty() {
+                continue;
+            }
+            found.push(Found {
+                diagnostic: Diagnostic::warning(
+                    "unneeded-allow",
+                    format!("`Allow:` lets no `{}` warning go here", idle.join("`, `")),
+                )
+                .at(&a.span, "")
+                .help("remove it, or check the code against the warnings `check` reports"),
+                platforms: readings.iter().map(label).collect(),
+            });
+        }
+    }
+    let all = readings.len();
+    let diagnostics: Vec<Diagnostic> = found
+        .into_iter()
+        .map(|f| {
+            let mut d = f.diagnostic;
+            if all > 1 && f.platforms.len() < all {
+                d.notes.push(format!("on {} only", f.platforms.join(", ")));
+            }
+            d
+        })
+        .collect();
+    let errors = diagnostics.iter().filter(|d| d.is_error()).count();
+    let warnings = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .count();
+    match o.format {
+        Format::Text => {
+            if !diagnostics.is_empty() {
+                eprint!("{}", render_all(&diagnostics, &sources));
+            }
+            for s in &summaries {
+                println!("{}", s.line);
+            }
+        }
+        Format::Github => {
+            for d in &diagnostics {
+                println!("{}", d.github());
+            }
+            for s in &summaries {
+                eprintln!("{}", s.line);
+            }
+        }
+        Format::Json => {
+            let mut sorted: Vec<&Diagnostic> = diagnostics.iter().collect();
+            sorted.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+            let items: Vec<String> = sorted.iter().map(|d| d.json(&[])).collect();
+            let sums: Vec<String> = summaries.iter().map(|s| s.json.clone()).collect();
+            println!(
+                "{{\"errors\": {errors}, \"warnings\": {warnings}, \"complete\": {complete}, \"platforms\": [{}], \"diagnostics\": [{}], \"suites\": [{}]}}",
+                readings
+                    .iter()
+                    .map(|p| json_string(&label(p)))
+                    .filter(|p| p != "\"\"")
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                items.join(",\n  "),
+                sums.join(", ")
+            );
+        }
+    }
+    if errors > 0 || (o.strict && warnings > 0) {
+        exit(1);
+    }
+}
+
+/// Adds one reading's counts of what each code of each `Allow:` let go to the total.
+fn merge_used(total: &mut Vec<Vec<usize>>, one: &[Vec<usize>]) {
+    if total.len() < one.len() {
+        total.resize(one.len(), vec![]);
+    }
+    for (t, n) in total.iter_mut().zip(one) {
+        if t.len() < n.len() {
+            t.resize(n.len(), 0);
+        }
+        for (a, b) in t.iter_mut().zip(n) {
+            *a += b;
+        }
+    }
+}
+
+/// The line `check` ends with for one reading of the suite, and the same as JSON.
+struct Summary {
+    line: String,
+    json: String,
+}
+
+fn summary(c: &Checked, platform: Option<&str>) -> Summary {
     let s = &c.suite;
     let deepest = c
         .analysis
@@ -588,7 +871,7 @@ fn check(dir: &str, platform: Option<&str>) {
         .copied()
         .unwrap_or(0);
     let n = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
-    println!(
+    let line = format!(
         "{}{}: {} in {}, {} ({}); {}; flow DAG {}, {} deep{}",
         s.name,
         platform.map(|p| format!(" on {p}")).unwrap_or_default(),
@@ -605,9 +888,18 @@ fn check(dir: &str, platform: Option<&str>) {
             ""
         }
     );
-    if has_errors(&c.diagnostics) {
-        exit(1);
-    }
+    let json = format!(
+        "{{\"name\": {}, \"platform\": {}, \"expectations\": {}, \"features\": {}, \"stories\": {}, \"tests\": {}, \"exceptions\": {}, \"searchStopped\": {}}}",
+        json_string(&s.name),
+        s.platform.as_deref().map_or("null".into(), json_string),
+        s.expectations.len(),
+        s.features.len(),
+        s.stories.len(),
+        c.plans.len(),
+        c.analysis.exceptions().count(),
+        c.analysis.flow.truncated
+    );
+    Summary { line, json }
 }
 
 fn print_plan(s: &Suite, p: &Plan) {

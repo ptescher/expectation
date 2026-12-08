@@ -50,8 +50,12 @@ pub struct Flow {
     /// Per expectation: a shortest route to it.
     pub routes: Vec<Option<Route>>,
     pub states: usize,
-    /// The search hit its limits, so "unreachable" isn't conclusive.
+    /// The search hit its limits somewhere, so "unreachable" isn't conclusive everywhere.
     pub truncated: bool,
+    /// Per section: the search of its top-level section hit its limits, so "unreachable" isn't
+    /// conclusive there. Each top-level section has limits of its own, so one large section
+    /// doesn't stop the others being checked.
+    pub cut: Vec<bool>,
     /// Per section: some state the search got to has the setup its `Follows:` names in place.
     pub followed: Vec<bool>,
 }
@@ -69,6 +73,15 @@ impl Flow {
             .iter()
             .filter(move |(p, _)| *p == n)
             .map(|(_, c)| *c)
+    }
+
+    /// Whether the search that would reach `e` stopped at its limits, so not reaching it says
+    /// nothing.
+    pub fn cut_for(&self, suite: &Suite, e: ExpId) -> bool {
+        self.cut
+            .get(suite.section_of(e).id.0 as usize)
+            .copied()
+            .unwrap_or(self.truncated)
     }
 
     fn record(&mut self, e: ExpId, level: u32, from: Node, route: impl FnOnce() -> Route) {
@@ -238,7 +251,12 @@ impl<'a> Explorer<'a> {
             .filter_map(|s| s.follows.as_ref().map(|f| (s.id.0 as usize, f)))
             .collect();
         let mut states: Vec<State> = vec![];
-        let mut seen: HashMap<Condition, usize> = HashMap::new();
+        // By top-level section: two systems can be in the same state (both signed out) and
+        // still each have their own way on from there.
+        let mut seen: HashMap<(SectionId, Condition), usize> = HashMap::new();
+        // How many states each top-level section's search has, and whether it stopped short.
+        let mut sizes: HashMap<SectionId, usize> = HashMap::new();
+        let mut cut: std::collections::HashSet<SectionId> = Default::default();
 
         let mut scopes: HashMap<SectionId, std::rc::Rc<Scope>> = HashMap::new();
         for (root, section) in roots {
@@ -246,7 +264,8 @@ impl<'a> Explorer<'a> {
                 .entry(*section)
                 .or_insert_with(|| self.scope(*section));
             let (cond, invariants) = settle(suite, prec, root, &[]);
-            if !cond.is_satisfiable() || seen.contains_key(&cond) {
+            let top = suite.top_of(*section);
+            if !cond.is_satisfiable() || seen.contains_key(&(top, cond.clone())) {
                 continue;
             }
             for inv in invariants.into_iter().filter(|e| scope.has(*e)) {
@@ -255,7 +274,8 @@ impl<'a> Explorer<'a> {
                     steps: vec![],
                 });
             }
-            seen.insert(cond.clone(), states.len());
+            seen.insert((top, cond.clone()), states.len());
+            *sizes.entry(top).or_default() += 1;
             let section = *section;
             states.push(State {
                 cond,
@@ -318,22 +338,27 @@ impl<'a> Explorer<'a> {
                 for &inv in out.invariants.iter().filter(|e| scope.has(**e)) {
                     flow.record(inv, level + 1, Node::Exp(e.id), route);
                 }
-                if seen.contains_key(&out.after) {
+                let top = suite.top_of(states[i].section);
+                let key = (top, out.after);
+                if seen.contains_key(&key) {
                     continue;
                 }
-                if level + 1 > limits.depth || states.len() >= limits.states {
-                    flow.truncated = true;
+                let size = sizes.entry(top).or_default();
+                if level + 1 > limits.depth || *size >= limits.states {
+                    cut.insert(top);
                     continue;
                 }
+                *size += 1;
+                let (_, after) = key;
                 let mut touched = states[i].touched.clone();
                 touched.extend(e.trigger.changes.vars());
                 for &f in &out.fired {
                     touched.extend(suite.exp(f).sets());
                 }
-                seen.insert(out.after.clone(), states.len());
+                seen.insert((top, after.clone()), states.len());
                 let section = states[i].section;
                 states.push(State {
-                    cond: out.after,
+                    cond: after,
                     section,
                     level: level + 1,
                     parent: Some(i),
@@ -345,6 +370,12 @@ impl<'a> Explorer<'a> {
             i += 1;
         }
         flow.states = states.len();
+        flow.truncated = !cut.is_empty();
+        flow.cut = suite
+            .sections
+            .iter()
+            .map(|s| cut.contains(&suite.top_of(s.id)))
+            .collect();
         flow
     }
 }

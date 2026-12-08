@@ -6,6 +6,7 @@
 //!                 [--attachments DIR] [--screenshot-store DIR] [--strict[=all]]
 //!                 [--no-state-pictures] [--no-shared-starts]
 //!                 [--app-revision REV] [--data-mode MODE] [--fixture NAME]
+//!                 [--section NAME]... [--tag TAG]... [--skip-tag TAG]... [--grep TEXT]...
 //! ```
 //!
 //! It listens, waits for the app to say hello, runs every story and a generated test for each
@@ -26,6 +27,11 @@
 //! the fixture's name): they are saved with the results and shown in the manual, which is
 //! written for the same, so results other runs saved for another build are labelled as such.
 //! Nothing is read from the environment; say only what may be published.
+//! `--section`, `--tag`, `--skip-tag` and `--grep` run some of the tests: those in a section
+//! (by name, slug or directory), with a tag (`Tags:` in the suite), or whose titles have the
+//! text in them; `--skip-tag` leaves out tests with a tag. Each may be given more than once,
+//! and each kind narrows the run. The others are not run, and the results this runner saved for
+//! them before are kept. `--strict` is about the tests that were chosen.
 //! Exits 1 if anything failed. Tests that aren't supported yet, are pending or didn't run don't
 //! fail it, unless it is `--strict`: then every test that isn't pending must have run and passed
 //! in this run (`--strict=all`: every test, pending or not), and there must be at least one.
@@ -40,7 +46,8 @@ use std::time::Duration;
 
 const USAGE: &str = "usage: expectation-run <suite-dir> [--platform NAME] [--addr HOST:PORT] [--wait SECONDS] \
                      [--command-timeout SECONDS] \
-                     [--stylesheet CSS] [--reader] [--state-shot-ratio W:H] [--docs DIR] [--runner NAME] [--settle MS] [--screenshot-cmd COMMAND] [--attachments DIR] [--screenshot-store DIR] [--strict[=all]] [--no-state-pictures] [--no-shared-starts] [--app-revision REV] [--data-mode MODE] [--fixture NAME]";
+                     [--stylesheet CSS] [--reader] [--state-shot-ratio W:H] [--docs DIR] [--runner NAME] [--settle MS] [--screenshot-cmd COMMAND] [--attachments DIR] [--screenshot-store DIR] [--strict[=all]] [--no-state-pictures] [--no-shared-starts] [--app-revision REV] [--data-mode MODE] [--fixture NAME] \
+                     [--section NAME]... [--tag TAG]... [--skip-tag TAG]... [--grep TEXT]...";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -71,6 +78,7 @@ fn main() {
     let mut policy = Policy::Lenient;
     let mut state_pictures = true;
     let mut share_starts = true;
+    let mut selection = expectation_story::Selection::default();
     while let Some(a) = args.next() {
         let mut value = || {
             args.next()
@@ -117,6 +125,10 @@ fn main() {
                 })
             }
             "--docs" => docs = Some(PathBuf::from(value())),
+            "--section" => selection.sections.push(value()),
+            "--tag" => selection.tags.push(value()),
+            "--skip-tag" => selection.skip_tags.push(value()),
+            "--grep" => selection.titles.push(value()),
             "--runner" => runner = Some(value()),
             "--settle" => {
                 settle = value()
@@ -164,6 +176,12 @@ fn main() {
     acceptance = acceptance.with_expected(provenance.clone());
     if let Some(s) = &store {
         acceptance = acceptance.with_screenshots(s.clone());
+    }
+    acceptance = acceptance.select(selection).unwrap_or_else(|e| fail(&e));
+    let chosen = acceptance.chosen();
+    let n = chosen.iter().filter(|c| **c).count();
+    if n < chosen.len() {
+        eprintln!("running {n} of {} tests", chosen.len());
     }
 
     let mut driver = RemoteDriver::listen(&addr)
@@ -214,7 +232,13 @@ fn main() {
             ..Default::default()
         },
     );
-    for (plan, r) in acceptance.plans.iter().zip(&report.results) {
+    for ((plan, r), _) in acceptance
+        .plans
+        .iter()
+        .zip(&report.results)
+        .zip(&chosen)
+        .filter(|(_, c)| **c)
+    {
         let mark = match r.status {
             Status::Passed => "✓",
             Status::Failed => "✗",
@@ -240,13 +264,27 @@ fn main() {
             )),
         }
     }
-    // This run's own report: what earlier runs saved doesn't stand in for a test that didn't run.
+    // This run's own report, of the tests it chose: what earlier runs saved doesn't stand in for
+    // a test that didn't run.
+    let plans: Vec<_> = acceptance
+        .plans
+        .iter()
+        .zip(&chosen)
+        .filter(|(_, c)| **c)
+        .map(|(p, _)| p.clone())
+        .collect();
+    let report = expectation_story::Report {
+        results: report
+            .results
+            .into_iter()
+            .zip(&chosen)
+            .filter(|(_, c)| **c)
+            .map(|(r, _)| r)
+            .collect(),
+    };
     if !report.meets(policy) {
-        eprint!(
-            "\n{}",
-            report.failures(&acceptance.suite, &acceptance.plans)
-        );
-        let incomplete = report.incomplete(&acceptance.plans, policy);
+        eprint!("\n{}", report.failures(&acceptance.suite, &plans));
+        let incomplete = report.incomplete(&plans, policy);
         if !incomplete.is_empty() {
             eprint!("\nNot every test ran and passed (--strict):\n{incomplete}");
         }

@@ -29,47 +29,9 @@ impl Partial {
     }
 }
 
-/// The sections a `--section` value names: a section's directory (`02-billing/invoices`), its
-/// slug, or its name, ignoring case. A name two sections share is an error that lists them.
+/// The sections a `--section` value names: see [`Suite::find_section`].
 pub fn find_sections(suite: &Suite, wanted: &str) -> Result<SectionId, String> {
-    let w = wanted.trim().trim_matches('/');
-    let lower = w.to_lowercase();
-    let by_path: Vec<_> = suite.sections.iter().filter(|s| s.path == w).collect();
-    if let [s] = by_path.as_slice() {
-        return Ok(s.id);
-    }
-    if let Some(s) = suite.sections.iter().find(|s| !w.is_empty() && s.slug == w) {
-        return Ok(s.id);
-    }
-    let by_name: Vec<_> = suite
-        .sections
-        .iter()
-        .filter(|s| s.name.to_lowercase() == lower)
-        .collect();
-    match by_name.as_slice() {
-        [s] => Ok(s.id),
-        [] => {
-            let some: Vec<String> = suite
-                .sections
-                .iter()
-                .filter(|s| s.parent.is_some())
-                .take(8)
-                .map(|s| format!("{} ({})", s.name, s.path))
-                .collect();
-            Err(format!(
-                "no section {wanted}: give a section's name, slug or directory, such as {}",
-                some.join(", ")
-            ))
-        }
-        many => Err(format!(
-            "{wanted} names {} sections; give its directory: {}",
-            many.len(),
-            many.iter()
-                .map(|s| s.path.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-    }
+    suite.find_section(wanted)
 }
 
 /// `link` (as written in a page in the directory `from`, relative to the docs directory) as a

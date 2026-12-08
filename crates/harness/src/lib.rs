@@ -53,6 +53,8 @@ pub struct Acceptance {
     pub reader: bool,
     /// What the manual is for (see [`Acceptance::with_expected`]).
     pub expected: Option<expectation_story::Provenance>,
+    /// Which tests a run runs (see [`Acceptance::select`]); `None` runs them all.
+    pub selection: Option<expectation_story::Selection>,
 }
 
 impl Acceptance {
@@ -131,6 +133,8 @@ impl Acceptance {
             &analysis,
             &planned.plans,
         ));
+        // The warnings the suite's `Allow:` lines let go aren't reported.
+        let (diagnostics, _) = suite.allowed(diagnostics);
         if has_errors(&diagnostics) {
             return Err(render_all(&diagnostics, &suite.sources));
         }
@@ -147,6 +151,7 @@ impl Acceptance {
             screenshots: None,
             reader: false,
             expected: None,
+            selection: None,
         })
     }
 
@@ -219,8 +224,53 @@ impl Acceptance {
         render_all(&self.diagnostics, &self.suite.sources)
     }
 
+    /// Run only the tests `selection` chooses: those of some sections, with some tags, or
+    /// whose titles say something (see [`expectation_story::Selection`]). The others are
+    /// reported as not run, and [`Acceptance::publish`] keeps what earlier runs saved for them,
+    /// so a run of one team's section doesn't empty the rest of the manual. A section or tag
+    /// the suite doesn't have is an error. It applies to the tests there are when the run
+    /// starts, generated ones included, whichever order this and `with_coverage` are called in.
+    pub fn select(mut self, selection: expectation_story::Selection) -> Result<Self, String> {
+        selection.choose(&self.suite, &self.plans)?;
+        self.selection = (!selection.is_empty()).then_some(selection);
+        Ok(self)
+    }
+
+    /// For each plan, whether a run runs it.
+    pub fn chosen(&self) -> Vec<bool> {
+        match &self.selection {
+            Some(s) => s
+                .choose(&self.suite, &self.plans)
+                .unwrap_or_else(|_| vec![true; self.plans.len()]),
+            None => vec![true; self.plans.len()],
+        }
+    }
+
+    /// Runs `go` on the chosen plans alone, and gives their results with the others not run.
+    fn on_chosen(&self, go: impl FnOnce(&[Plan]) -> Report) -> Report {
+        if self.selection.is_none() {
+            return go(&self.plans);
+        }
+        let chosen = self.chosen();
+        let some: Vec<Plan> = self
+            .plans
+            .iter()
+            .zip(&chosen)
+            .filter(|(_, c)| **c)
+            .map(|(p, _)| p.clone())
+            .collect();
+        let mut ran = go(&some).results.into_iter();
+        let mut all = Report::not_run(&self.plans);
+        for (r, c) in all.results.iter_mut().zip(&chosen) {
+            if *c && let Some(x) = ran.next() {
+                *r = x;
+            }
+        }
+        all
+    }
+
     pub fn run(&self, driver: &mut dyn Driver, opts: &RunOptions) -> Report {
-        run::run(&self.suite, &self.plans, driver, opts)
+        self.on_chosen(|plans| run::run(&self.suite, plans, driver, opts))
     }
 
     /// As [`Acceptance::run`], with what the driver needs from outside started first (see [`service`]).
@@ -230,7 +280,7 @@ impl Acceptance {
         opts: &RunOptions,
         services: &mut service::Services,
     ) -> Report {
-        run::run_with(&self.suite, &self.plans, driver, opts, services)
+        self.on_chosen(|plans| run::run_with(&self.suite, plans, driver, opts, services))
     }
 
     /// As [`Acceptance::run_with`], on `workers` threads, each with the driver and services
@@ -239,7 +289,7 @@ impl Acceptance {
     where
         F: Fn(usize) -> Worker + Sync,
     {
-        run::run_parallel(&self.suite, &self.plans, workers, opts, make)
+        self.on_chosen(|plans| run::run_parallel(&self.suite, plans, workers, opts, make))
     }
 
     pub fn docs<'a>(&'a self, report: Option<&'a Report>) -> Docs<'a> {
@@ -276,6 +326,23 @@ impl Acceptance {
         let results = dir.join("results");
         std::fs::create_dir_all(&results)?;
         let file = expectation_story::results_file(runner, self.platform.as_deref());
+        // A run of some tests keeps what this runner saved before for the others.
+        let mut report = report.clone();
+        if self.selection.is_some()
+            && let Ok(before) = std::fs::read_to_string(results.join(&file))
+        {
+            let before = Report::load(&before, &self.plans);
+            for ((r, c), b) in report
+                .results
+                .iter_mut()
+                .zip(self.chosen())
+                .zip(before.results)
+            {
+                if !c {
+                    *r = b;
+                }
+            }
+        }
         std::fs::write(results.join(file), report.save(&self.plans))?;
         let mut merged = expectation_story::load_results_for(
             &results,

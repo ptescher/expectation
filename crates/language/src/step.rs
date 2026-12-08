@@ -6,8 +6,8 @@
 
 use expectation_model::text;
 use expectation_model::{
-    Constraint, Diagnostic, EventId, Fact, Interval, PhraseId, Said, Shift, Span, VarId, VarKind,
-    Variable, Vocabulary,
+    Constraint, Diagnostic, EventId, Fact, Interval, Mask, PhraseId, Said, Shift, Span, VarId,
+    VarKind, Variable, Vocabulary,
 };
 
 pub enum Meaning {
@@ -141,19 +141,22 @@ fn enum_constraint(
 ) -> Result<Constraint, Problem> {
     // A value of its own that starts with "not": "the job is not started" names it.
     if neg {
-        let named: Option<u64> = pred.split(" or ").enumerate().try_fold(0, |m, (i, part)| {
-            let part = if i == 0 {
-                format!("not {part}")
-            } else {
-                part.to_string()
-            };
-            Some(m | 1 << var.value_index(&part)?)
-        });
+        let named: Option<Mask> =
+            pred.split(" or ")
+                .enumerate()
+                .try_fold(Mask::EMPTY, |m, (i, part)| {
+                    let part = if i == 0 {
+                        format!("not {part}")
+                    } else {
+                        part.to_string()
+                    };
+                    Some(m | Mask::bit(var.value_index(&part)?))
+                });
         if let Some(mask) = named {
             return Ok(Constraint::OneOf(mask));
         }
     }
-    let mut mask = 0u64;
+    let mut mask = Mask::EMPTY;
     for part in pred.split(" or ") {
         let Some(i) = var.value_index(part) else {
             let help =
@@ -166,7 +169,7 @@ fn enum_constraint(
                 Some(help),
             ));
         };
-        mask |= 1 << i;
+        mask |= Mask::bit(i);
     }
     let Constraint::OneOf(all) = var.full() else {
         unreachable!()
@@ -288,9 +291,21 @@ fn parse_number(s: &str, unit: &Option<String>) -> Option<f64> {
     unit_ok.then_some(v)
 }
 
+/// The code of an unknown step about a state whose declaration is already an error. The loader
+/// drops these: that error says it all.
+pub const OF_BROKEN_STATE: &str = "of-broken-state";
+
 fn unknown_step(raw: &str, k: &str, span: &Span, vocab: &Vocabulary) -> Diagnostic {
-    let d =
-        Diagnostic::error("unknown-step", format!("`{raw}` isn't in the vocabulary")).at(span, "");
+    let about_broken = vocab.broken.iter().any(|b| {
+        k.strip_prefix(b.as_str())
+            .is_some_and(|rest| COPULAS.iter().any(|(c, _)| rest.starts_with(c)))
+    });
+    let code = if about_broken {
+        OF_BROKEN_STATE
+    } else {
+        "unknown-step"
+    };
+    let d = Diagnostic::error(code, format!("`{raw}` isn't in the vocabulary")).at(span, "");
     let subject = COPULAS
         .iter()
         .find_map(|(c, _)| k.split_once(c).map(|(s, _)| s));
@@ -323,6 +338,26 @@ fn describe_kind(v: &Variable) -> String {
     }
 }
 
+/// Where the subject of a state declaration ends and its verb (" is ", " has ", …) starts, and
+/// how long the verb is. The subject can hold a verb of its own ("the page that has focus is
+/// home | settings"), so the verb that starts the values is the last one before the first
+/// value ends.
+fn subject_end(decl: &str) -> Option<(usize, usize)> {
+    let head = &decl[..decl
+        .find('|')
+        .or_else(|| decl.find(".."))
+        .unwrap_or(decl.len())];
+    [" is ", " are ", " has ", " have "]
+        .iter()
+        .filter_map(|c| head.rfind(c).map(|i| (i, c.len())))
+        .max()
+}
+
+/// The key of the subject a state declaration names, even one that is otherwise wrong.
+pub fn declared_key(decl: &str) -> Option<String> {
+    subject_end(decl).map(|(at, _)| text::key(decl[..at].trim()))
+}
+
 /// `State: <subject> is <a> | <b> | …` or `State: <subject> is <min>..<max> [unit]`.
 pub fn declare_state(decl: &str, span: &Span, id: VarId) -> Result<Variable, Diagnostic> {
     let bad = |msg: &str| {
@@ -330,17 +365,7 @@ pub fn declare_state(decl: &str, span: &Span, id: VarId) -> Result<Variable, Dia
             .at(span, "")
             .help("write `State: the kettle is off | heating` or `State: the dial is 0..100 %`")
     };
-    // The subject can hold a verb of its own ("the page that has focus is home | settings"),
-    // so the verb that starts the values is the last one before the first value ends.
-    let head = &decl[..decl
-        .find('|')
-        .or_else(|| decl.find(".."))
-        .unwrap_or(decl.len())];
-    let (at, len) = [" is ", " are ", " has ", " have "]
-        .iter()
-        .filter_map(|c| head.rfind(c).map(|i| (i, c.len())))
-        .max()
-        .ok_or_else(|| bad("expected `<subject> is <values>`"))?;
+    let (at, len) = subject_end(decl).ok_or_else(|| bad("expected `<subject> is <values>`"))?;
     let subject = decl[..at].trim().to_string();
     let values = decl[at + len..].trim();
     let kind = if let Some((lo, hi)) = values.split_once("..") {
@@ -370,7 +395,10 @@ pub fn declare_state(decl: &str, span: &Span, id: VarId) -> Result<Variable, Dia
             return Err(bad("a state needs at least two values, separated by `|`"));
         }
         if names.len() > expectation_model::vocabulary::MAX_VALUES {
-            return Err(bad("a state can have at most 64 values"));
+            return Err(bad(&format!(
+                "a state can have at most {} values",
+                expectation_model::vocabulary::MAX_VALUES
+            )));
         }
         for (i, n) in names.iter().enumerate() {
             if names[..i]
@@ -437,6 +465,7 @@ mod tests {
             variables: vec![kettle, dial],
             events: vec![reset],
             phrases: vec![],
+            broken: vec![],
         }
     }
 
@@ -452,10 +481,22 @@ mod tests {
 
     #[test]
     fn enum_facts() {
-        assert_eq!(fact("the kettle is heating"), Constraint::OneOf(0b010));
-        assert_eq!(fact("The Kettle is Off"), Constraint::OneOf(0b001));
-        assert_eq!(fact("the kettle is not dry"), Constraint::OneOf(0b011));
-        assert_eq!(fact("kettle is heating or dry"), Constraint::OneOf(0b110));
+        assert_eq!(
+            fact("the kettle is heating"),
+            Constraint::OneOf(Mask::from(0b010))
+        );
+        assert_eq!(
+            fact("The Kettle is Off"),
+            Constraint::OneOf(Mask::from(0b001))
+        );
+        assert_eq!(
+            fact("the kettle is not dry"),
+            Constraint::OneOf(Mask::from(0b011))
+        );
+        assert_eq!(
+            fact("kettle is heating or dry"),
+            Constraint::OneOf(Mask::from(0b110))
+        );
     }
 
     #[test]
@@ -487,6 +528,7 @@ mod tests {
             variables: vec![plan],
             events: vec![],
             phrases: vec![],
+            broken: vec![],
         };
         let c = |s: &str| match resolve(s, &span, &v) {
             Ok(Meaning::Fact(f)) => f.constraint,
@@ -553,6 +595,7 @@ mod tests {
             variables: vec![delay],
             events: vec![],
             phrases: vec![],
+            broken: vec![],
         };
         let err = |s| resolve(s, &span, &v).err().map(|d| d.code);
         assert_eq!(err("the delay is 5 m"), Some("bad-value"));
@@ -570,18 +613,28 @@ mod tests {
             variables: vec![job],
             events: vec![],
             phrases: vec![],
+            broken: vec![],
         };
         let mask = |s| match resolve(s, &span, &v) {
             Ok(Meaning::Fact(f)) => f.constraint,
             _ => panic!("{s}"),
         };
-        assert_eq!(mask("the job is not started"), Constraint::OneOf(0b001));
-        assert_eq!(mask("the job isn't started"), Constraint::OneOf(0b001));
+        assert_eq!(
+            mask("the job is not started"),
+            Constraint::OneOf(Mask::from(0b001))
+        );
+        assert_eq!(
+            mask("the job isn't started"),
+            Constraint::OneOf(Mask::from(0b001))
+        );
         assert_eq!(
             mask("the job is not started or done"),
-            Constraint::OneOf(0b101)
+            Constraint::OneOf(Mask::from(0b101))
         );
-        assert_eq!(mask("the job is not running"), Constraint::OneOf(0b101));
+        assert_eq!(
+            mask("the job is not running"),
+            Constraint::OneOf(Mask::from(0b101))
+        );
         // With "started" a value too, "is not started" could mean either.
         let err = declare_state("the job is not started | started", &span, VarId(0))
             .err()

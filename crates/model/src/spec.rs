@@ -189,6 +189,8 @@ pub struct Expectation {
     pub pending: bool,
     /// `Approval:` under it, or under its feature.
     pub approval: Option<Approval>,
+    /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
+    pub tags: Vec<String>,
 }
 
 impl Expectation {
@@ -266,6 +268,8 @@ pub struct Section {
     pub children: Vec<SectionId>,
     pub features: Vec<FeatureId>,
     pub stories: Vec<StoryId>,
+    /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -279,6 +283,8 @@ pub struct Feature {
     pub expectations: Vec<ExpId>,
     /// `Approval:` under the feature itself (its expectations may say otherwise).
     pub approval: Option<Approval>,
+    /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
+    pub tags: Vec<String>,
 }
 
 /// "As a tea drinker, I want …, so that …", told through one or more scenarios.
@@ -295,6 +301,8 @@ pub struct Story {
     pub span: Span,
     pub scenarios: Vec<Scenario>,
     pub approval: Option<Approval>,
+    /// `Tags:` written on it (not those it has from where it is: see [`Suite::tags_of`]).
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -347,6 +355,8 @@ pub struct Suite {
     pub platform: Option<String>,
     /// `About:` under a `Platform:`: what each platform is, for the docs' version menu.
     pub platform_about: Vec<(String, String)>,
+    /// `Allow:` lines: warnings a part of the suite has decided to live with.
+    pub allows: Vec<Allow>,
     /// The invariants' ids, worked out the first time [`Suite::invariants`] is asked: it is asked
     /// at every step of every test. A suite's expectations don't change once it is loaded.
     #[doc(hidden)]
@@ -355,6 +365,51 @@ pub struct Suite {
     /// [`Suite::setters_of`] is asked.
     #[doc(hidden)]
     pub setter_ids: std::sync::OnceLock<Vec<Vec<ExpId>>>,
+}
+
+/// `Allow: untested, big-feature`: warnings with these codes aren't reported where it applies.
+/// Errors always are.
+#[derive(Clone, Debug)]
+pub struct Allow {
+    pub codes: Vec<String>,
+    /// Where the line is.
+    pub span: Span,
+    pub reach: Reach,
+}
+
+/// Where an [`Allow`] applies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// Under a `Suite:` or `Section:` line: every file in that directory and those under it
+    /// (`""` is the whole suite).
+    Directory(String),
+    /// Under a `Feature:`, `Expectation:` or `Story:` line: those lines of one file, the item
+    /// and what is in it.
+    Lines { file: String, from: u32, to: u32 },
+}
+
+impl Allow {
+    /// Does this line let `d` go unreported? Only a warning at a place it reaches.
+    pub fn covers(&self, d: &crate::Diagnostic) -> bool {
+        if d.severity != crate::Severity::Warning || !self.codes.iter().any(|c| c == d.code) {
+            return false;
+        }
+        let Some(at) = d.labels.first().map(|l| &l.span) else {
+            return false;
+        };
+        match &self.reach {
+            Reach::Directory(dir) => {
+                dir.is_empty()
+                    || at
+                        .file
+                        .strip_prefix(dir.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            }
+            Reach::Lines { file, from, to } => {
+                &*at.file == file.as_str() && (*from..=*to).contains(&at.line)
+            }
+        }
+    }
 }
 
 /// `Term: <name>` and the text under it: a definition for the glossary.
@@ -413,7 +468,114 @@ impl Reference {
     }
 }
 
+/// Something a test comes from, for its tags: see [`Suite::tags_of`].
+#[derive(Clone, Copy, Debug)]
+pub enum Tagged {
+    Section(SectionId),
+    Expectation(ExpId),
+    Story(StoryId),
+}
+
 impl Suite {
+    /// The sections a `--section` value names: a section's directory (`02-billing/invoices`), its
+    /// slug, or its name, ignoring case. A name two sections share is an error that lists them.
+    pub fn find_section(&self, wanted: &str) -> Result<SectionId, String> {
+        let suite = self;
+        let w = wanted.trim().trim_matches('/');
+        let lower = w.to_lowercase();
+        let by_path: Vec<_> = suite.sections.iter().filter(|s| s.path == w).collect();
+        if let [s] = by_path.as_slice() {
+            return Ok(s.id);
+        }
+        if let Some(s) = suite.sections.iter().find(|s| !w.is_empty() && s.slug == w) {
+            return Ok(s.id);
+        }
+        let by_name: Vec<_> = suite
+            .sections
+            .iter()
+            .filter(|s| s.name.to_lowercase() == lower)
+            .collect();
+        match by_name.as_slice() {
+            [s] => Ok(s.id),
+            [] => {
+                let some: Vec<String> = suite
+                    .sections
+                    .iter()
+                    .filter(|s| s.parent.is_some())
+                    .take(8)
+                    .map(|s| format!("{} ({})", s.name, s.path))
+                    .collect();
+                Err(format!(
+                    "no section {wanted}: give a section's name, slug or directory, such as {}",
+                    some.join(", ")
+                ))
+            }
+            many => Err(format!(
+                "{wanted} names {} sections; give its directory: {}",
+                many.len(),
+                many.iter()
+                    .map(|s| s.path.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
+
+    /// The tags of a section, expectation or story: its own, and those of its feature and of
+    /// every section it is in. Lowercase, each once, in that order.
+    pub fn tags_of(&self, what: Tagged) -> Vec<String> {
+        let (section, own): (SectionId, Vec<&Vec<String>>) = match what {
+            Tagged::Section(s) => (s, vec![]),
+            Tagged::Expectation(e) => {
+                let x = self.exp(e);
+                let f = self.feature(x.feature);
+                (f.section, vec![&x.tags, &f.tags])
+            }
+            Tagged::Story(s) => {
+                let st = &self.stories[s.0 as usize];
+                (st.section, vec![&st.tags])
+            }
+        };
+        let chain = self.chain(section);
+        let mut out: Vec<String> = vec![];
+        for t in own
+            .into_iter()
+            .chain(chain.iter().rev().map(|s| &s.tags))
+            .flatten()
+        {
+            if !out.contains(t) {
+                out.push(t.clone());
+            }
+        }
+        out
+    }
+
+    /// The diagnostics without the warnings an `Allow:` line lets go, and how many each code of
+    /// each `Allow:` let go (in the order of [`Suite::allows`], then of its codes).
+    pub fn allowed(
+        &self,
+        diagnostics: Vec<crate::Diagnostic>,
+    ) -> (Vec<crate::Diagnostic>, Vec<Vec<usize>>) {
+        let mut used: Vec<Vec<usize>> =
+            self.allows.iter().map(|a| vec![0; a.codes.len()]).collect();
+        let kept = diagnostics
+            .into_iter()
+            .filter(|d| {
+                let mut hit = false;
+                for (i, a) in self.allows.iter().enumerate() {
+                    if a.covers(d) {
+                        if let Some(c) = a.codes.iter().position(|c| c == d.code) {
+                            used[i][c] += 1;
+                        }
+                        hit = true;
+                    }
+                }
+                !hit
+            })
+            .collect();
+        (kept, used)
+    }
+
     pub fn exp(&self, id: ExpId) -> &Expectation {
         &self.expectations[id.0 as usize]
     }
@@ -466,6 +628,13 @@ impl Suite {
         }
         out.reverse();
         out
+    }
+
+    /// The top-level section `id` is in (itself, if it is one), or the root for the root: a
+    /// system of its own, whose stories and flow use only its own expectations.
+    pub fn top_of(&self, id: SectionId) -> SectionId {
+        let chain = self.chain(id);
+        chain.get(1).unwrap_or(&chain[0]).id
     }
 
     /// The section an expectation belongs to (its feature's).

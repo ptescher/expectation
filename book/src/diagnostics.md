@@ -1,7 +1,9 @@
 # Diagnostics
 
 Every diagnostic has a code, a place and usually a hint. Errors stop the suite loading.
-Warnings don't, but most of them mean something won't be tested or documented.
+Warnings don't, but most of them mean something won't be tested or documented. A warning a
+team has decided to live with can be let go with an `Allow:` line where it applies (see
+[Warnings a team lives with](language.md#warnings-a-team-lives-with)); errors can't.
 
 ```text
 error[bad-value]: `boiling` isn't a value of the kettle
@@ -42,6 +44,7 @@ error[bad-value]: `boiling` isn't a value of the kettle
 | `says-nothing` | warning | A step that's true of every value ("off or heating" of a state with only those). |
 | `shows-what` | warning | A `Shows:` line that doesn't say which value it's for. |
 | `reference` | error | A term's `Reference:` that isn't a label and an `http` or `https` URL, or a second one in the same term. |
+| `unneeded-allow` | warning | An `Allow:` code that let no warning go on any platform: what it was for is gone, or the code is misspelled. |
 | `launch-in-step` | warning | A `Say:` that holds a shell command in backticks. Starting the program is not a step: put it in `Launch:` under the `Section:`. |
 
 ## The size of the pages
@@ -77,6 +80,7 @@ These warn when the manual's pages would be badly sized. The limits are constant
 | `no-way-in` | warning | Nothing leads from a section's parent into the section, so the docs can't say how to get there. |
 | `follows-no-way-in` | error | A section `Follows:` a setup, the expectations change every state its own setup needs, and still no chain of them gets there. The route it claims is broken. |
 | `follows-unreached` | warning | Nothing gets to the setup a section `Follows:`: no section's setup has it, and no chain of expectations leads there. |
+| `search-limit` | warning | The search of a top-level section stopped at its limits (5000 states, 24 steps deep) before reaching some of its expectations or the setups its sections `Follows:`, so whether they can happen isn't known and they aren't reported as `unreachable`. Each top-level section has limits of its own, so the others are still checked, and a search that stopped after reaching everything (a counter makes the states endless) says nothing. Split the section into systems of their own, or give states fewer values that don't matter to the flow. |
 
 ## Stories
 

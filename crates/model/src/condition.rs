@@ -7,6 +7,99 @@ use crate::vocabulary::{VarId, Variable};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
+/// A set of a state's values, by their index: bit `i` is the `i`th declared value. Holds up to
+/// [`Mask::BITS`] values and is `Copy`, so a condition stays cheap to clone, compare and hash.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Mask([u64; 4]);
+
+impl Mask {
+    /// How many values a state can have.
+    pub const BITS: usize = 256;
+    pub const EMPTY: Mask = Mask([0; 4]);
+
+    /// Just value `i`.
+    pub fn bit(i: usize) -> Mask {
+        let mut m = Mask::EMPTY;
+        m.0[i / 64] = 1 << (i % 64);
+        m
+    }
+
+    /// The first `n` values.
+    pub fn all(n: usize) -> Mask {
+        let mut m = Mask::EMPTY;
+        for (w, word) in m.0.iter_mut().enumerate() {
+            let here = n.saturating_sub(w * 64).min(64);
+            *word = if here == 64 {
+                u64::MAX
+            } else {
+                (1u64 << here) - 1
+            };
+        }
+        m
+    }
+
+    pub fn has(&self, i: usize) -> bool {
+        i < Self::BITS && self.0[i / 64] & (1 << (i % 64)) != 0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(|w| *w == 0)
+    }
+
+    pub fn count(&self) -> u32 {
+        self.0.iter().map(|w| w.count_ones()).sum()
+    }
+
+    /// The lowest value in it.
+    pub fn first(&self) -> Option<usize> {
+        self.ones().next()
+    }
+
+    /// Its values, lowest first.
+    pub fn ones(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..Self::BITS).filter(|&i| self.has(i))
+    }
+}
+
+impl From<u64> for Mask {
+    fn from(low: u64) -> Self {
+        Mask([low, 0, 0, 0])
+    }
+}
+
+impl std::fmt::Debug for Mask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.ones()).finish()
+    }
+}
+
+impl std::ops::BitAnd for Mask {
+    type Output = Mask;
+    fn bitand(self, o: Mask) -> Mask {
+        Mask(std::array::from_fn(|i| self.0[i] & o.0[i]))
+    }
+}
+
+impl std::ops::BitOr for Mask {
+    type Output = Mask;
+    fn bitor(self, o: Mask) -> Mask {
+        Mask(std::array::from_fn(|i| self.0[i] | o.0[i]))
+    }
+}
+
+impl std::ops::BitOrAssign for Mask {
+    fn bitor_assign(&mut self, o: Mask) {
+        *self = *self | o;
+    }
+}
+
+impl std::ops::Not for Mask {
+    type Output = Mask;
+    fn not(self) -> Mask {
+        Mask(self.0.map(|w| !w))
+    }
+}
+
 /// A numeric range with open or closed ends.
 #[derive(Clone, Copy, Debug)]
 pub struct Interval {
@@ -110,30 +203,30 @@ impl Hash for Interval {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Constraint {
     /// Bit `i` set = the variable's `i`th declared value is allowed.
-    OneOf(u64),
+    OneOf(Mask),
     Range(Interval),
 }
 
 impl Constraint {
     pub fn is_empty(&self) -> bool {
         match self {
-            Constraint::OneOf(m) => *m == 0,
+            Constraint::OneOf(m) => m.is_empty(),
             Constraint::Range(r) => r.is_empty(),
         }
     }
 
     pub fn intersect(&self, o: &Constraint) -> Constraint {
         match (self, o) {
-            (Constraint::OneOf(a), Constraint::OneOf(b)) => Constraint::OneOf(a & b),
+            (Constraint::OneOf(a), Constraint::OneOf(b)) => Constraint::OneOf(*a & *b),
             (Constraint::Range(a), Constraint::Range(b)) => Constraint::Range(a.intersect(b)),
             // A variable has one kind; mixing them is a bug upstream, and nothing satisfies both.
-            _ => Constraint::OneOf(0),
+            _ => Constraint::OneOf(Mask::EMPTY),
         }
     }
 
     pub fn within(&self, o: &Constraint) -> bool {
         match (self, o) {
-            (Constraint::OneOf(a), Constraint::OneOf(b)) => a & !b == 0,
+            (Constraint::OneOf(a), Constraint::OneOf(b)) => (*a & !*b).is_empty(),
             (Constraint::Range(a), Constraint::Range(b)) => a.within(b),
             _ => self.is_empty(),
         }
@@ -348,7 +441,7 @@ mod tests {
             },
         );
         let mut held = Condition::new();
-        held.constrain(&phase, Constraint::OneOf(0b001));
+        held.constrain(&phase, Constraint::OneOf(Mask::from(0b001)));
         let mut held_hot = held.clone();
         held_hot.constrain(&thr, above(55.0));
         assert!(held_hot.implies(&held));
@@ -356,7 +449,7 @@ mod tests {
         assert!(held.overlaps(&held_hot));
 
         let mut heating = Condition::new();
-        heating.constrain(&phase, Constraint::OneOf(0b010));
+        heating.constrain(&phase, Constraint::OneOf(Mask::from(0b010)));
         assert!(!held.overlaps(&heating));
         assert_eq!(held.contradictions(&heating), vec![VarId(0)]);
         let after = held_hot.overlay(&heating);

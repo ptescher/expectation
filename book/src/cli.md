@@ -51,17 +51,31 @@ error (exit 2).
 
 ```bash
 expectation check <dir>
+expectation check <dir> --allow untested,short-story --strict
+expectation check <dir> --format json      # or github
 ```
 
 Loads the suite, checks the vocabulary, conflicts, overrides and stories, and prints every
 diagnostic with where it is and what to do. A suite with platforms is checked as each platform
-reads it. Ends with a one-line summary:
+reads it, and a problem that comes up on several is printed once; one that comes up on only
+some has a note saying which (`on iOS only`). Ends with a one-line summary for each platform:
 
 ```text
 Kettle: 11 expectations in 3 features, 3 stories (3 tests); 2 exceptions; flow DAG 12 edges, 3 levels deep
 ```
 
 Exits 1 if there are errors, so it can run in CI.
+
+- `--allow <codes>` lets warnings with these codes go, everywhere, for this run. The suite's own
+  `Allow:` lines do the same where they apply (see
+  [Warnings a team lives with](language.md#warnings-a-team-lives-with)).
+- `--strict` exits 1 on warnings too, once those are let go.
+- `--format json` prints one JSON object on stdout: `errors`, `warnings`, `complete` (false if a
+  platform's reading had errors, so later checks didn't run), `platforms`, `diagnostics` (each
+  with `severity`, `code`, `message`, `file`, `line`, `labels`, `notes` and `help`) and
+  `suites`, a summary of each platform's reading.
+- `--format github` prints each diagnostic as a GitHub Actions annotation, so it shows on the
+  pull request's lines. The summaries go to stderr.
 
 ## graph
 
@@ -102,12 +116,18 @@ expectations behind each move, and the ways in. It works without JavaScript too.
 expectation plan <dir>
 expectation plan <dir> --coverage
 expectation plan <dir> --coverage --state-pictures
+expectation plan <dir> --coverage --list --tag smoke --section Checkout
 ```
 
 Prints the acceptance test each story compiles to: what's arranged, each step, which
 expectations fire and what's checked. `--coverage` adds the generated tests for expectations
 no story reaches. `--state-pictures` adds the ones that visit a state only so the state map has
 a picture of it (see [Stories](stories.md)).
+
+`--list` prints each test's title and tags, one a line. `--section`, `--tag`, `--skip-tag` and
+`--grep` choose tests as a run does (see
+[Running some of the tests](language.md#running-some-of-the-tests)), so you can see what a run
+would run before starting one.
 
 ## status
 
