@@ -10,7 +10,9 @@ import { basename } from 'node:path';
  * @typedef {{ slug: string, status: string, fingerprint: string, run: string | null,
  *             steps: number, windows: Map<number, Window>, attachments: Attachment[] }} PlanResult
  * @typedef {{ file: string, runner: string, platform: string | null,
- *             runs: Map<string, number>, plans: PlanResult[] }} Results
+ *             runs: Map<string, number>, provenance: Map<string, Record<string, string>>,
+ *             plans: PlanResult[] }} Results
+ *   `provenance`: what each run said it was against (`app-revision`, `data-mode`, `fixture`).
  */
 
 /** The results in `text`, saved by Expectation; `file` is its name, for the platform. */
@@ -22,7 +24,7 @@ export function parseResults(text, file) {
   const name = basename(file).replace(/\.tsv$/, '');
   const [runner, platform] = name.includes('@') ? name.split('@', 2) : [name, null];
   /** @type {Results} */
-  const out = { file, runner, platform, runs: new Map(), plans: [] };
+  const out = { file, runner, platform, runs: new Map(), provenance: new Map(), plans: [] };
   let run = null;
   let plan = null;
   for (const l of lines.slice(1)) {
@@ -34,6 +36,11 @@ export function parseResults(text, file) {
           out.runs.set(run, Number(f[2]));
         } else {
           run = null;
+        }
+        break;
+      case 'provenance':
+        if (run !== null && f.length >= 3 && f[1] && f[2]) {
+          out.provenance.set(run, { ...(out.provenance.get(run) ?? {}), [f[1]]: f[2] });
         }
         break;
       case 'plan':

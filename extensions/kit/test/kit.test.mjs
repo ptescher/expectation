@@ -25,6 +25,14 @@ test('a results file gives the run, the steps and the attachments', () => {
   assert.throws(() => parseResults('nope', 'x.tsv'), /not an Expectation results file/);
 });
 
+test('a run says what it was against', () => {
+  const text = RESULTS.replace('run\tr1\t100\n', 'run\tr1\t100\nprovenance\tapp-revision\tabc123\nprovenance\tfixture\tempty\n');
+  const r = parseResults(text + 'run\t-\t-\nprovenance\tapp-revision\tnobody\n', 'results/app.tsv');
+  assert.deepEqual(r.provenance.get('r1'), { 'app-revision': 'abc123', fixture: 'empty' });
+  assert.equal(r.provenance.size, 1);
+  assert.equal(parseResults(RESULTS, 'app.tsv').provenance.size, 0);
+});
+
 test('attached files are found, and none can leave the directory', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'expectation-kit-'));
   fs.mkdirSync(path.join(dir, 'r1/go/01'), { recursive: true });
