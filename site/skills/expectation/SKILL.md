@@ -20,13 +20,13 @@ In an existing project, use its own setup first: a setup script, a Makefile targ
 revision its README or CI pins. The suite, the runner and the in-app or adapter client were
 written against that revision; a global install of the latest `main` may not match them.
 
-For a new project, pin a revision yourself. There are no tagged releases yet, so take the
-commit `main` is at, install it, and record it in the project's setup script, README or CI:
+For a new project, pin a release yourself (the latest is in the
+[changelog](https://github.com/ptescher/expectation/blob/main/CHANGELOG.md)), install it, and
+record it in the project's setup script, README or CI:
 
 ```bash
-rev=$(git ls-remote https://github.com/ptescher/expectation HEAD | cut -f1)
-cargo install --git https://github.com/ptescher/expectation --rev "$rev" expectation_cli     # `expectation`
-cargo install --git https://github.com/ptescher/expectation --rev "$rev" expectation_remote  # `expectation-run`, for remote drivers
+cargo install --git https://github.com/ptescher/expectation --tag v0.1.0 expectation_cli     # `expectation`
+cargo install --git https://github.com/ptescher/expectation --tag v0.1.0 expectation_remote  # `expectation-run`, for remote drivers
 expectation --version
 ```
 

@@ -20,8 +20,7 @@ script, or the revision its README or CI pins), so the command, the runner and t
 the suite. Otherwise pin one:
 
 ```bash
-rev=$(git ls-remote https://github.com/ptescher/expectation HEAD | cut -f1)   # no tagged releases yet
-cargo install --git https://github.com/ptescher/expectation --rev "$rev" expectation_cli
+cargo install --git https://github.com/ptescher/expectation --tag v0.1.0 expectation_cli
 expectation init expectations               # a starter suite, for a new project
 expectation check expectations              # errors exit 1
 expectation plan expectations --coverage    # the tests the stories compile to

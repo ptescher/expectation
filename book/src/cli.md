@@ -14,26 +14,27 @@ Or, from a checkout: `cargo run -p expectation_cli -- <command>`.
 
 ## Pinning a version
 
-A suite, the command, the runner and the client in your app should all come from one commit of
-Expectation. `cargo install --git` without a revision takes whatever `main` is that day, so
-pin it. This prints the commit `main` is at now:
+A suite, the command, the runner and the client in your app should all come from one release of
+Expectation. `cargo install --git` without a tag takes whatever `main` is that day, so pin one:
+
+```bash
+cargo install --git https://github.com/ptescher/expectation --tag v0.1.0 expectation_cli
+cargo install --git https://github.com/ptescher/expectation --tag v0.1.0 expectation_remote
+```
+
+Write it down where the project keeps its setup (a script, the README, the CI workflow). A Rust
+project pins the crates the same way (`tag = "v0.1.0"` beside `git = …`), and its `Cargo.lock`
+keeps them there. The releases are listed in the
+[changelog](https://github.com/ptescher/expectation/blob/main/CHANGELOG.md), and
+[each one on GitHub](https://github.com/ptescher/expectation/releases) has `expectation` and
+`expectation-run` built for Linux and macOS, for a project without a Rust toolchain.
+
+To use something on `main` that isn't in a release yet, pin its commit with `--rev <commit>`
+instead. This prints the commit `main` is at now:
 
 ```bash
 git ls-remote https://github.com/ptescher/expectation HEAD
 ```
-
-Install that commit, and write it down where the project keeps its setup (a script, the
-README, the CI workflow):
-
-```bash
-cargo install --git https://github.com/ptescher/expectation --rev <commit> expectation_cli
-cargo install --git https://github.com/ptescher/expectation --rev <commit> expectation_remote
-```
-
-A Rust project pins the crates the same way (`rev = "<commit>"` beside `git = …`), and its
-`Cargo.lock` keeps them there. Tagged releases are listed in the
-[changelog](https://github.com/ptescher/expectation/blob/main/CHANGELOG.md); once there is
-one, `--tag v<version>` does the same job as `--rev`.
 
 ## init
 
