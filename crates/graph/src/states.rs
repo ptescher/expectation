@@ -27,6 +27,8 @@ pub struct MapState {
     pub level: u32,
     /// A section's setup or a story's arranged start is in it, and no other one leads to it.
     pub start: bool,
+    /// The sections whose setup (or a story's arranged start in them) is this state.
+    pub starts: Vec<SectionId>,
 }
 
 /// Doing `action` in state `from` leaves the system in state `to`, by way of `fired`.
@@ -95,6 +97,7 @@ pub fn explore(suite: &Suite, prec: &Precedence, by: &[VarId], limits: Limits) -
                 cond: key,
                 level,
                 start,
+                starts: vec![],
             });
             map.states.len() - 1
         });
@@ -120,7 +123,10 @@ pub fn explore(suite: &Suite, prec: &Precedence, by: &[VarId], limits: Limits) -
         if !cond.is_satisfiable() || seen.contains_key(&(cond.clone(), section)) {
             continue;
         }
-        node(&mut map, &cond, 0, true);
+        let n = node(&mut map, &cond, 0, true);
+        if !map.states[n].starts.contains(&section) {
+            map.states[n].starts.push(section);
+        }
         seen.insert((cond.clone(), section), ());
         queue.push((cond, section, 0));
     }
@@ -134,13 +140,27 @@ pub fn explore(suite: &Suite, prec: &Precedence, by: &[VarId], limits: Limits) -
         .filter(|s| s.follows.is_some())
         .map(|s| (s, crate::section_route(suite, prec, s, limits)))
         .collect();
+    // Per section, the transitions in its scope, found once: a large suite's section has a
+    // few of its many.
+    let mut in_reach: HashMap<SectionId, std::rc::Rc<Vec<usize>>> = HashMap::new();
     let mut i = 0;
     while i < queue.len() {
         let (cond, section, level) = queue[i].clone();
         let scope = &scopes[&section];
+        let reach = in_reach
+            .entry(section)
+            .or_insert_with(|| {
+                std::rc::Rc::new(
+                    (0..transitions.len())
+                        .filter(|&t| scope[transitions[t].id.0 as usize])
+                        .collect(),
+                )
+            })
+            .clone();
         let from = node(&mut map, &cond, level, false);
-        for (t, e) in transitions.iter().enumerate() {
-            if !scope[e.id.0 as usize] || !cond.overlaps(&e.given) {
+        for &t in reach.iter() {
+            let e = transitions[t];
+            if !cond.overlaps(&e.given) {
                 continue;
             }
             let pre = cond.and(&e.given);
@@ -329,14 +349,20 @@ fn prune_starts(map: &mut StateMap) {
 fn relevel(map: &mut StateMap) {
     let mut level: Vec<Option<u32>> = map.states.iter().map(|s| s.start.then_some(0)).collect();
     let mut queue: Vec<usize> = (0..level.len()).filter(|&i| level[i].is_some()).collect();
+    // Each state's moves, found once: scanning every move for every state is quadratic, and a
+    // large suite's map has hundreds of thousands of both.
+    let mut out_of: Vec<Vec<usize>> = vec![vec![]; map.states.len()];
+    for m in &map.moves {
+        out_of[m.from].push(m.to);
+    }
     let mut at = 0;
     while at < queue.len() {
         let from = queue[at];
         at += 1;
-        for m in map.moves.iter().filter(|m| m.from == from) {
-            if level[m.to].is_none() {
-                level[m.to] = Some(level[from].unwrap() + 1);
-                queue.push(m.to);
+        for &to in &out_of[from] {
+            if level[to].is_none() {
+                level[to] = Some(level[from].unwrap() + 1);
+                queue.push(to);
             }
         }
     }
@@ -400,6 +426,62 @@ pub fn first_moves(suite: &Suite, prec: &Precedence) -> Vec<FirstMove> {
 }
 
 impl StateMap {
+    /// The part of the map that starts from `section`'s setup: the states it starts in and
+    /// every state a move leads to from them, whichever section that is in. A large suite's
+    /// state map is shown a section at a time.
+    pub fn from_section(&self, section: SectionId) -> StateMap {
+        // Breadth first, so each state's level is its fewest moves from this section's start.
+        let mut level: Vec<Option<u32>> = vec![None; self.states.len()];
+        let mut queue: std::collections::VecDeque<usize> = (0..self.states.len())
+            .filter(|&i| self.states[i].starts.contains(&section))
+            .collect();
+        for &i in &queue {
+            level[i] = Some(0);
+        }
+        let mut out_of: Vec<Vec<usize>> = vec![vec![]; self.states.len()];
+        for m in &self.moves {
+            out_of[m.from].push(m.to);
+        }
+        while let Some(i) = queue.pop_front() {
+            let next = level[i].map(|l| l + 1);
+            for &to in &out_of[i] {
+                if level[to].is_none() {
+                    level[to] = next;
+                    queue.push_back(to);
+                }
+            }
+        }
+        let keep: Vec<bool> = level.iter().map(Option::is_some).collect();
+        let mut index = vec![usize::MAX; self.states.len()];
+        let mut states = vec![];
+        for (i, st) in self.states.iter().enumerate().filter(|(i, _)| keep[*i]) {
+            index[i] = states.len();
+            let own = st.starts.contains(&section);
+            states.push(MapState {
+                cond: st.cond.clone(),
+                level: level[i].unwrap_or(st.level),
+                start: own,
+                starts: if own { vec![section] } else { vec![] },
+            });
+        }
+        let moves = self
+            .moves
+            .iter()
+            .filter(|m| keep[m.from] && keep[m.to])
+            .map(|m| Move {
+                from: index[m.from],
+                to: index[m.to],
+                ..m.clone()
+            })
+            .collect();
+        StateMap {
+            by: self.by.clone(),
+            states,
+            moves,
+            truncated: self.truncated,
+        }
+    }
+
     /// The map's state that a full state `c` (a test step's, say) is in: the one that says
     /// exactly what `c` does about the `by` states, or else the most specific one that holds.
     pub fn locate(&self, c: &Condition) -> Option<usize> {

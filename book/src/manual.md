@@ -34,8 +34,11 @@ With more than 300 tests, the test report (`site/tests.html`) is an index: one r
 with its results, linking to that section's own report (`site/tests-<section>.html`), which lists
 its tests and what isn't verified yet. With more than 300 expectations, the map
 (`site/map.html`) is likewise a list of sections, each drawn on its own page
-(`site/map-<section>.html`). Smaller manuals keep one page each. The Markdown report is always one
-file.
+(`site/map-<section>.html`), and so is the state map (`site/states.html`): a page for each
+section with a setup of its own (`site/states-<section>.html`), with the states from that setup
+and everything they lead to. Smaller manuals keep one page each. The Markdown report is always
+one file; a large suite's links to the site's maps rather than drawing them, since no Markdown
+viewer draws a diagram that size.
 
 ## Approved-only manuals
 
@@ -138,7 +141,7 @@ directories.
 
 **What the preview has:**
 - the pages of those sections and everything under them: their features, tests and tutorials,
-  and their own test report and map pages when the manual is split by section;
+  and their own test report, map and state map pages when the manual is split by section;
 - the Markdown overview (`README.md`) and the site's assets.
 
 **What it leaves out:** the pages about the whole suite (the test report, the maps, the

@@ -1741,6 +1741,65 @@ Feature: Touch
     }
 
     #[test]
+    fn an_id_names_one_thing_and_each_row_gets_its_own() {
+        let src = format!(
+            "{PLANS}Feature: Prices
+  Id: PRICES
+  Expectation: The <plan> plan's price
+    Id: PRICE-1
+    Given the plan is <plan>
+    When the user opens checkout
+    Then the price is <price>
+    Examples:
+      | plan  | price |
+      | pro   | high  |
+      | team  | high  |
+Story: Paying
+  Id: pay
+  Given the plan is pro
+  When the user opens checkout
+  Then the price is high
+"
+        );
+        let l = load_sources("t", &[("t.expect", &src)]);
+        assert!(!l.has_errors(), "{}", l.render_diagnostics());
+        let s = &l.suite;
+        assert_eq!(s.features[0].stable_id.as_deref(), Some("PRICES"));
+        let ids: Vec<_> = s
+            .expectations
+            .iter()
+            .map(|e| e.stable_id.as_deref())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![Some("PRICE-1-pro-high"), Some("PRICE-1-team-high")]
+        );
+        assert_eq!(s.stories[0].stable_id.as_deref(), Some("pay"));
+        // The table, as written, for the docs; each copy says which row it is.
+        assert_eq!(s.tables.len(), 1);
+        assert_eq!(s.tables[0].title, "The <plan> plan's price");
+        assert_eq!(s.tables[0].columns, vec!["plan", "price"]);
+        assert_eq!(
+            s.expectations[1].row.as_ref().map(|r| r.values.clone()),
+            Some(vec!["team".to_string(), "high".to_string()])
+        );
+
+        // An id is used once in the whole suite, whatever names it, ignoring case.
+        let twice = src.replace("Id: pay", "Id: prices");
+        let l = load_sources("t", &[("t.expect", &twice)]);
+        assert!(
+            l.diagnostics
+                .iter()
+                .any(|d| d.code == "duplicate" && d.message.contains("prices")),
+            "{}",
+            l.render_diagnostics()
+        );
+        let bad = src.replace("Id: pay", "Id: pay now");
+        let l = load_sources("t", &[("t.expect", &bad)]);
+        assert!(l.diagnostics.iter().any(|d| d.code == "syntax"));
+    }
+
+    #[test]
     fn the_nearest_owner_owns_what_is_under_it() {
         let root = "Suite: Shop\n  Owner: @web-platform\nVocabulary:\n  State: the cart is empty | full\n  Event: the user adds\n";
         let cart = "Section: Cart\n  Owner: @checkout\nFeature: Adding\n  Expectation: Adding fills it\n    When the user adds\n    Then the cart is full\n  Expectation: Adding again\n    Owner: @cart-team, @checkout\n    Given the cart is full\n    When the user adds\n    Then the cart is full\n";

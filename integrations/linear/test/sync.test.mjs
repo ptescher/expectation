@@ -61,6 +61,21 @@ test('a feature the spec no longer has is reported, not touched', () => {
   assert.equal(a.kind, 'orphan');
 });
 
+test('a feature with an Id: keeps its issue through a rename and a move', () => {
+  const was = feature({ id: 'HEAT-1' });
+  const now = feature({ id: 'HEAT-1', slug: 'warming', section: 'kitchen' });
+  assert.equal(identify(wanted(now).description).key, 'id:HEAT-1');
+  assert.deepEqual(plan([now], [issueFor(was)]), []);
+});
+
+test('a feature given an Id: later takes over its issue, which takes the new key', () => {
+  const before = issueFor(feature());
+  const actions = plan([feature({ id: 'HEAT-1' })], [before]);
+  assert.equal(actions.length, 1, JSON.stringify(actions));
+  assert.equal(actions[0].kind, 'update');
+  assert.equal(identify(actions[0].description).key, 'id:HEAT-1');
+});
+
 test('an issue in the wrong workflow state is moved when the config says where', () => {
   const f = feature();
   const config = { states: { verified: 'Done' } };

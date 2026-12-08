@@ -47,7 +47,7 @@
       }
     },
     "attribute": {
-      "match": "^\\s*(Say|Set|Shows|Launch|About|Overrides|Hands over to|Follows|On|Reference|Tags|Allow|Owner)(\\[[^\\]]*\\])?(:)\\s*(.*)$",
+      "match": "^\\s*(Say|Set|Shows|Launch|About|Overrides|Hands over to|Follows|On|Reference|Tags|Allow|Owner|Id)(\\[[^\\]]*\\])?(:)\\s*(.*)$",
       "captures": {
         "1": { "name": "keyword.other.expect" },
         "2": { "name": "entity.other.attribute-name.platform.expect" },

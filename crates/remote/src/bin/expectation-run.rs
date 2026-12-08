@@ -30,7 +30,8 @@
 //! Nothing is read from the environment; say only what may be published.
 //! `--section`, `--tag`, `--skip-tag`, `--grep` and `--owner` run some of the tests: those in a
 //! section (by name, slug or directory), with a tag (`Tags:` in the suite), whose titles have
-//! the text in them, or that a team owns (`Owner:`); `--skip-tag` leaves out tests with a tag. Each may be given more than once,
+//! the text in them or whose `Id:` it is, or that a team owns (`Owner:`); `--skip-tag` leaves
+//! out tests with a tag. Each may be given more than once,
 //! and each kind narrows the run. The others are not run, and the results this runner saved for
 //! them before are kept. `--strict` is about the tests that were chosen.
 //! Exits 1 if anything failed. Tests that aren't supported yet, are pending or didn't run don't

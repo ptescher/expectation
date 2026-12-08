@@ -936,6 +936,9 @@ impl Report {
 /// results saved for an older version of it aren't shown as its results. Nothing in it depends on
 /// how the suite numbers its states and events, nor on the code under test: adding a word to the
 /// vocabulary, or changing the app, leaves the results of every unchanged test standing.
+///
+/// A test with an `Id:` is known by it, not by its title: renaming it leaves its print, and its
+/// results, as they were. Only its steps say whether it has changed.
 pub fn fingerprint(plan: &Plan) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |s: &str| {
@@ -943,7 +946,9 @@ pub fn fingerprint(plan: &Plan) -> String {
             h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
         }
     };
-    eat(&plan.title);
+    if plan.stable_id.is_none() {
+        eat(&plan.title);
+    }
     // Results saved before it was marked pending (or after it stopped being) aren't its results.
     // Only a pending plan adds to the print, so every other plan's print, and its saved results,
     // are what they were before pending existed.

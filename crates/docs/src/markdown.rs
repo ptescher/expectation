@@ -590,8 +590,16 @@ fn feature_page(d: &Docs, f: &Facts, fi: usize) -> String {
     for p in paragraphs(&feature.description) {
         let _ = writeln!(o, "{}\n", prose(d, &p, true));
     }
-    // Expectations marked `Docs: hidden` are only in the test report.
-    for &e in feature.expectations.iter().filter(|&&e| !s.exp(e).hidden) {
+    // Expectations marked `Docs: hidden` are only in the test report; a table's copies are
+    // shown as one table.
+    for entry in manual::entries(s, feature.id) {
+        let e = match entry {
+            manual::Entry::One(e) => e,
+            manual::Entry::Table { table, rows } => {
+                o.push_str(&table_entry(d, f, table, &rows));
+                continue;
+            }
+        };
         let x = s.exp(e);
         let _ = writeln!(o, "<a id=\"{}\"></a>\n\n## {}\n", x.slug, x.name);
         for p in paragraphs(&x.description) {
@@ -714,6 +722,70 @@ fn feature_page(d: &Docs, f: &Facts, fi: usize) -> String {
     o
 }
 
+/// The copies of an `Examples:` table on their topic page, as one table: see the HTML's.
+fn table_entry(d: &Docs, f: &Facts, table: usize, rows: &[ExpId]) -> String {
+    let s = d.suite;
+    let t = &s.tables[table];
+    let title: String = manual::template(&t.title, &t.columns)
+        .into_iter()
+        .map(|(t, col)| if col { format!("*{t}*") } else { t })
+        .collect();
+    let mut o = format!(
+        "<a id=\"{}\"></a>\n\n## {title}\n\n",
+        manual::table_anchor(t)
+    );
+    for p in paragraphs(&t.description) {
+        let _ = writeln!(o, "{}\n", prose(d, &manual::unfilled(&p, &t.columns), true));
+    }
+    let cell = |c: &str| c.replace('|', "\\|");
+    let mut head: Vec<String> = t.columns.iter().map(|c| cell(c)).collect();
+    head.push("What happens".into());
+    if !d.reader() {
+        head.push("Tests".into());
+    }
+    let _ = writeln!(o, "| {} |", head.join(" | "));
+    let _ = writeln!(o, "|{}", " --- |".repeat(head.len()));
+    for &e in rows {
+        let x = s.exp(e);
+        let mut cells: Vec<String> = x
+            .row
+            .iter()
+            .flat_map(|r| &r.values)
+            .map(|v| cell(v))
+            .collect();
+        // The row's anchor, so a link to this copy lands on it.
+        if let Some(first) = cells.first_mut() {
+            *first = format!("<a id=\"{}\"></a>{first}", x.slug);
+        }
+        cells.push(cell(&prose(d, &voice::how(s, &x.steps), true)));
+        if !d.reader() {
+            cells.push(verdict_mark(f.verdict(e)));
+        }
+        let _ = writeln!(o, "| {} |", cells.join(" | "));
+    }
+    o.push('\n');
+    if !d.reader() {
+        let tested: Vec<String> = rows
+            .iter()
+            .flat_map(|&e| f.tested_by(e))
+            .take(5)
+            .map(|p| test_link(d, p, true))
+            .collect();
+        let _ = writeln!(
+            o,
+            "<details><summary>How this is tested</summary>\n\n```gherkin\n{}{}```\n\n- **Tested by:** {}\n\n</details>\n",
+            gherkin(&t.steps),
+            manual::examples_table(t, rows.iter().map(|&e| s.exp(e))),
+            if tested.is_empty() {
+                "nothing yet".into()
+            } else {
+                tested.join(", ")
+            }
+        );
+    }
+    o
+}
+
 fn report(d: &Docs, f: &Facts) -> String {
     let s = d.suite;
     let mut o = String::new();
@@ -794,6 +866,16 @@ fn report(d: &Docs, f: &Facts) -> String {
             );
         }
         o.push('\n');
+    }
+    // A large suite's maps are too big for a diagram in a page: the site has them a section at
+    // a time.
+    if s.expectations.len() > crate::html::SPLIT_OVER {
+        let _ = writeln!(
+            o,
+            "## Maps\n\nThe suite is too large to draw here. [The map](site/map.html) shows what leads to what, \
+             and [the state map](site/states.html) the states the app gets into, a page for each section."
+        );
+        return o;
     }
     let _ = writeln!(
         o,

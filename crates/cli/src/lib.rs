@@ -34,8 +34,9 @@ commands:
                             print the acceptance tests the stories compile to
                             (--coverage adds generated tests for untested expectations,
                             --state-pictures the ones that visit a state for the state map's
-                            picture of it); --list prints just their titles, tags and owners; the
-                            others choose tests as expectation-run does
+                            picture of it); --list prints just their ids, titles, tags and
+                            owners; the others choose tests as expectation-run does (--grep
+                            matches a title, or an id exactly)
   status <dir> <out-dir> [--results <dir>]
                             print as JSON where every feature and story stands: approved or
                             not, pending or built, and what the tests the runs saved in
@@ -316,7 +317,10 @@ pub fn main() {
             if flag("--list") {
                 for (p, _) in c.plans.iter().zip(&chosen).filter(|(_, k)| **k) {
                     let tags = expectation_story::plan_tags(&c.suite, p);
-                    let mut line = p.title.clone();
+                    let mut line = match &p.stable_id {
+                        Some(id) => format!("{id}  {}", p.title),
+                        None => p.title.clone(),
+                    };
                     if !tags.is_empty() {
                         line += &format!("  [{}]", tags.join(", "));
                     }

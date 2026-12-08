@@ -128,8 +128,8 @@ expectations fire and what's checked. `--coverage` adds the generated tests for 
 no story reaches. `--state-pictures` adds the ones that visit a state only so the state map has
 a picture of it (see [Stories](stories.md)).
 
-`--list` prints each test's title, tags and owner, one a line. `--section`, `--tag`,
-`--skip-tag`, `--grep` and `--owner` choose tests as a run does (see
+`--list` prints each test's id (if it has one), title, tags and owner, one a line.
+`--section`, `--tag`, `--skip-tag`, `--grep` and `--owner` choose tests as a run does (see
 [Running some of the tests](language.md#running-some-of-the-tests)), so you can see what a run
 would run before starting one.
 
@@ -151,7 +151,8 @@ saved in `<out-dir>/results`: for a board or a CI gate. Three facts are kept apa
 
 Each feature lists its expectations with the same three, and its section, file and line. Each
 story has its approval and a `status` from its scenarios' results. Features, expectations and
-stories have an `owner`: the names on the nearest `Owner:` line, or `null`. Nothing is run: a suite that
+stories have an `owner`: the names on the nearest `Owner:` line, or `null`; and an `id`: their
+`Id:`, or `null`. Nothing is run: a suite that
 hasn't been run reads `not_run`. [A Linear board](linear.md) can be kept in step from it.
 
 ## docs

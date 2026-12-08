@@ -2,7 +2,7 @@
 //! partial run doesn't throw away what an earlier run saved for them.
 
 use expectation_harness::{Acceptance, Bindings, RunOptions};
-use expectation_story::{Selection, Status, plan_tags};
+use expectation_story::{Report, Selection, Status, plan_tags};
 
 const ROOT: &str = "
 Suite: Lamp
@@ -176,6 +176,72 @@ fn a_team_runs_the_tests_it_owns() {
     .choose(&a.suite, &a.plans)
     .unwrap_err();
     assert!(err.contains("@hardware"), "{err}");
+}
+
+#[test]
+fn a_test_with_an_id_keeps_its_results_when_it_is_renamed() {
+    let with_id = |switch: &str, dimmer: &str| {
+        let loaded = expectation_language::load_sources(
+            "lamp",
+            &[
+                ("lamp.expect", ROOT),
+                ("01-switch/s.expect", switch),
+                ("02-dimmer/d.expect", dimmer),
+            ],
+        );
+        assert!(!loaded.has_errors(), "{}", loaded.render_diagnostics());
+        Acceptance::from_loaded(loaded)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .with_coverage()
+    };
+    let story = SWITCH.replace("  Tags: release", "  Id: LAMP-1\n  Tags: release");
+    let before = with_id(&story, DIMMER);
+    let light = before.plans.iter().find(|p| p.title == "Light").unwrap();
+    assert_eq!(
+        light.slug, "lamp-1",
+        "its slug is its id's, not its section's"
+    );
+    let report = before.run(&mut driver(), &RunOptions::default());
+    let saved = report.save(&before.plans);
+
+    // Renamed: the slug and the saved results are its id's, so they stay.
+    let renamed = story.replace("Story: Light", "Story: Lights on");
+    let after = with_id(&renamed, DIMMER);
+    let loaded = Report::load(&saved, &after.plans);
+    let i = after
+        .plans
+        .iter()
+        .position(|p| p.title == "Lights on")
+        .unwrap();
+    assert_eq!(after.plans[i].slug, "lamp-1");
+    assert_eq!(loaded.results[i].status, Status::Passed);
+
+    // Without the id, the same rename loses them.
+    let plain = with_id(SWITCH, DIMMER);
+    let saved = plain
+        .run(&mut driver(), &RunOptions::default())
+        .save(&plain.plans);
+    let after = with_id(&SWITCH.replace("Story: Light", "Story: Lights on"), DIMMER);
+    let loaded = Report::load(&saved, &after.plans);
+    let i = after
+        .plans
+        .iter()
+        .position(|p| p.title == "Lights on")
+        .unwrap();
+    assert_eq!(loaded.results[i].status, Status::NotRun);
+
+    // `--grep` finds it by its id.
+    let a = with_id(&story, DIMMER);
+    assert_eq!(
+        titles(
+            &a,
+            Selection {
+                titles: vec!["lamp-1".into()],
+                ..Default::default()
+            }
+        ),
+        vec!["Light"]
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@
 use crate::{Docs, Facts, voice};
 use expectation_graph::ConflictKind;
 use expectation_model::text::{join_and, paragraphs};
-use expectation_model::{ExpId, FeatureId, Said, SectionId, StepText, Suite, VarId};
+use expectation_model::{ExampleTable, ExpId, FeatureId, Said, SectionId, StepText, Suite, VarId};
 use expectation_story::{Exchange, Origin, Plan, Status};
 
 /// A section's "Before you begin".
@@ -535,4 +535,111 @@ pub fn missing(status: Status, stale: bool) -> &'static str {
         Status::Unsupported => "Screenshot to come: the tests cannot do this step yet.",
         _ => "Screenshot to come.",
     }
+}
+
+/// What a topic page shows, in order: an expectation on its own, or the copies of one
+/// `Examples:` table together, as one table. `Docs: hidden` ones are left out.
+pub enum Entry {
+    One(ExpId),
+    Table { table: usize, rows: Vec<ExpId> },
+}
+
+pub fn entries(s: &Suite, f: FeatureId) -> Vec<Entry> {
+    let mut out: Vec<Entry> = vec![];
+    for &e in s
+        .feature(f)
+        .expectations
+        .iter()
+        .filter(|&&e| !s.exp(e).hidden)
+    {
+        match (&s.exp(e).row, out.last_mut()) {
+            (Some(r), Some(Entry::Table { table, rows })) if *table == r.table => rows.push(e),
+            (Some(r), _) => out.push(Entry::Table {
+                table: r.table,
+                rows: vec![e],
+            }),
+            (None, _) => out.push(Entry::One(e)),
+        }
+    }
+    out
+}
+
+/// A table's title with its `<column>`s apart: each piece, and whether it is a column's name.
+pub fn template(title: &str, columns: &[String]) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = vec![];
+    let mut rest = title;
+    while let Some(open) = rest.find('<') {
+        let Some(len) = rest[open..].find('>') else {
+            break;
+        };
+        let name = &rest[open + 1..open + len];
+        if !columns.iter().any(|c| c == name) {
+            out.push((rest[..open + 1].to_string(), false));
+            rest = &rest[open + 1..];
+            continue;
+        }
+        out.push((rest[..open].to_string(), false));
+        out.push((name.to_string(), true));
+        rest = &rest[open + len + 1..];
+    }
+    out.push((rest.to_string(), false));
+    out.retain(|(t, _)| !t.is_empty());
+    // Text pieces next to each other (a `<` that wasn't a column) read as one.
+    let mut merged: Vec<(String, bool)> = vec![];
+    for (t, col) in out {
+        match merged.last_mut() {
+            Some((prev, false)) if !col => prev.push_str(&t),
+            _ => merged.push((t, col)),
+        }
+    }
+    merged
+}
+
+/// A table's text with each `<column>` as the column's name: its anchor, and its description.
+pub fn unfilled(text: &str, columns: &[String]) -> String {
+    template(text, columns)
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect()
+}
+
+/// The anchor of a table's entry on its topic page.
+pub fn table_anchor(t: &ExampleTable) -> String {
+    format!(
+        "examples-{}",
+        expectation_model::text::slug(&unfilled(&t.title, &t.columns))
+    )
+}
+
+/// The `Examples:` table as it would be written, with the rows of `copies`, columns lined up.
+pub fn examples_table<'a>(
+    t: &ExampleTable,
+    copies: impl Iterator<Item = &'a expectation_model::Expectation>,
+) -> String {
+    let rows: Vec<&Vec<String>> = copies
+        .filter_map(|x| x.row.as_ref().map(|r| &r.values))
+        .collect();
+    let width = |i: usize| {
+        rows.iter()
+            .filter_map(|r| r.get(i))
+            .chain(t.columns.get(i))
+            .map(|v| v.chars().count())
+            .max()
+            .unwrap_or(0)
+    };
+    let widths: Vec<usize> = (0..t.columns.len()).map(width).collect();
+    let line = |cells: &[String]| {
+        let padded: Vec<String> = cells
+            .iter()
+            .zip(&widths)
+            .map(|(c, w)| format!("{c:<w$}", w = *w))
+            .collect();
+        format!("  | {} |\n", padded.join(" | "))
+    };
+    let mut o = String::from("Examples:\n");
+    o.push_str(&line(&t.columns));
+    for r in rows {
+        o.push_str(&line(r));
+    }
+    o
 }

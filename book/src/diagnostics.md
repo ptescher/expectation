@@ -31,7 +31,7 @@ error[bad-value]: `boiling` isn't a value of the kettle
 | `conflicting-say` | warning | The same state or event has two different `Say:` (or `Set:`) lines in different places; only the first is used. Write one that covers both, or scope the words with `Scopes: sections`. |
 | `vocabulary-shadow` | error | With `Scopes: sections`: a section declares a word that is also declared in the top directory. |
 | `duplicate-word` | warning | With `Scopes: sections`: two sections declare the same state the same way. If it is one word, declare it once in the top directory. |
-| `duplicate` | error | Two expectations, terms or other named things with the same name. |
+| `duplicate` | error | Two expectations, terms or other named things with the same name, or an `Id:` used twice. |
 | `two-names` | error / warning | A section named twice (error), or the suite named twice (warning). |
 | `no-then` | error | An expectation with no Then. |
 | `contradiction` | error | Steps in one condition that can't hold together ("off" and "heating"). |
@@ -58,7 +58,7 @@ These warn when the manual's pages would be badly sized. The limits are constant
 | `many-scenarios` | warning | A story has more than one scenario. Each scenario is a tutorial page of its own. |
 | `short-story` | warning | A scenario has fewer than 3 numbered steps (each `When` starts one). |
 | `long-story` | warning | A scenario has more than 8 numbered steps. |
-| `big-feature` | warning | A feature has more than 8 expectations on its topic page (`Docs: hidden` ones don't count). |
+| `big-feature` | warning | A feature has more than 8 behaviours on its topic page (`Docs: hidden` ones don't count, and an `Examples:` table counts as one). |
 | `small-feature` | warning | A feature has 1 expectation on its page, and its section has other features. |
 | `crowded-section` | warning | A section (not counting its subsections) has more than 8 tutorials or more than 8 topics. |
 | `no-tutorial` | warning | A section has 2 or more features and no story. |

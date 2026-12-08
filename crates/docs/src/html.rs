@@ -79,6 +79,8 @@ enum Here {
     MapIn(SectionId),
     /// The app's states and the moves between them.
     States,
+    /// The states from one section's setup, when the state map is split.
+    StatesIn(SectionId),
     /// The definitions of the suite's terms.
     Glossary,
     /// The states, events and phrases the tests are written in.
@@ -86,8 +88,8 @@ enum Here {
     Theme,
 }
 
-/// Above this many tests (or expectations, for the map), the test report and the map are an index
-/// of one page per section, so no page grows with the whole suite.
+/// Above this many tests (or expectations, for the maps), the test report, the map and the state
+/// map are an index of one page per section, so no page grows with the whole suite.
 pub(crate) const SPLIT_OVER: usize = 300;
 
 /// More subsections than this under a section are folded in the navigation of a page that isn't in them.
@@ -101,6 +103,8 @@ struct Site<'a> {
     position: HashMap<Here, usize>,
     /// Each section's tutorials (plans that are stories), by section.
     stories: Vec<Vec<usize>>,
+    /// The state map, searched once for its page or the pages it is split into.
+    state_map: std::cell::OnceCell<expectation_graph::states::StateMap>,
 }
 
 impl<'a> Site<'a> {
@@ -133,6 +137,7 @@ impl<'a> Site<'a> {
             order,
             position,
             stories,
+            state_map: Default::default(),
         }
     }
 }
@@ -191,6 +196,12 @@ pub fn pages(d: &Docs, f: &Facts) -> Vec<Page> {
         }
     }
     if site.split_map() {
+        for id in site.state_roots().into_iter().filter(|&x| d.includes(x)) {
+            pages.push(Page {
+                path: format!("site/{}", site.states_url(id)),
+                content: site.section_states_page(id),
+            });
+        }
         for section in s.sections.iter().filter(|x| d.includes(x.id)) {
             let own = site.exps_of(section.id);
             if !own.is_empty() {
@@ -368,6 +379,22 @@ impl Site<'_> {
         format!("map-{}.html", self.section_key(id))
     }
 
+    /// The states from a section's setup, when the state map is split.
+    fn states_url(&self, id: SectionId) -> String {
+        format!("states-{}.html", self.section_key(id))
+    }
+
+    /// The sections the state map starts from: those with a setup of their own, in order.
+    fn state_roots(&self) -> Vec<SectionId> {
+        let mut out: Vec<SectionId> = expectation_graph::roots(self.suite())
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     fn section_key(&self, id: SectionId) -> String {
         match self.suite().section(id) {
             x if x.parent.is_none() || x.slug.is_empty() => "suite".into(),
@@ -513,6 +540,10 @@ impl Site<'_> {
                 format!("Tests: {}", self.chain_name(id)),
             ),
             Here::MapIn(id) => (self.map_url(id), format!("Map: {}", self.chain_name(id))),
+            Here::StatesIn(id) => (
+                self.states_url(id),
+                format!("State map: {}", self.chain_name(id)),
+            ),
             Here::Interactions => ("interactions.html".into(), "Interactions".into()),
             Here::Contract(i) => (
                 self.contract_url(i),
@@ -1407,84 +1438,169 @@ impl Site<'_> {
         for p in &paragraphs(&feature.description) {
             let _ = write!(o, "<p class=\"lede\">{}</p>", self.prose(p));
         }
-        // Expectations marked `Docs: hidden` are only in the test report.
-        let shown: Vec<ExpId> = feature
-            .expectations
-            .iter()
-            .copied()
-            .filter(|&e| !s.exp(e).hidden)
-            .collect();
-        if shown.len() > 2 {
+        // Expectations marked `Docs: hidden` are only in the test report; a table's copies are
+        // shown as one table.
+        let entries = manual::entries(s, id);
+        if entries.len() > 2 {
             o.push_str(r#"<nav class="toc"><strong>On this page</strong><ul>"#);
-            for &e in &shown {
-                let x = s.exp(e);
-                let _ = write!(
-                    o,
-                    r##"<li><a href="#{}">{}</a></li>"##,
-                    esc(&x.slug),
-                    esc(&x.name)
-                );
+            for entry in &entries {
+                let (anchor, title) = match entry {
+                    manual::Entry::One(e) => (s.exp(*e).slug.clone(), esc(&s.exp(*e).name)),
+                    manual::Entry::Table { table, .. } => {
+                        let t = &s.tables[*table];
+                        (manual::table_anchor(t), self.template(&t.title, &t.columns))
+                    }
+                };
+                let _ = write!(o, r##"<li><a href="#{}">{title}</a></li>"##, esc(&anchor));
             }
             o.push_str("</ul></nav>");
         }
-        for &e in &shown {
-            let x = s.exp(e);
-            let _ = write!(
-                o,
-                r#"<section class="exp" id="{}"><h2>{}</h2>"#,
-                esc(&x.slug),
-                esc(&x.name)
-            );
-            for p in &paragraphs(&x.description) {
-                let _ = write!(o, "<p>{}</p>", self.prose(p));
+        for entry in &entries {
+            match entry {
+                manual::Entry::One(e) => o.push_str(&self.expectation_entry(*e)),
+                manual::Entry::Table { table, rows } => o.push_str(&self.table_entry(*table, rows)),
             }
-            let how = voice::how(s, &x.steps);
-            let _ = write!(o, r#"<p class="how">{}</p>"#, self.prose(&how));
-            o.push_str(&self.exception_notes(e));
-            match self.f.shot_of(self.d, e) {
-                Some((p, step, shot)) => {
-                    if let Some(shot) = &shot {
-                        o.push_str(&self.figure(Some(shot), Status::Passed, false, false, &how));
-                    }
-                    let r = crate::step_result(self.d, p, step);
-                    let xs = r.map(|r| crate::actions(&r.exchanges)).unwrap_or_default();
-                    o.push_str(&self.exchanges(&xs, false, false));
-                }
-                None => {
-                    let status = self
-                        .f
-                        .tested_by(e)
-                        .first()
-                        .map_or(Status::NotRun, |&p| self.f.status[p]);
-                    o.push_str(&self.figure(None, status, false, false, ""));
-                }
-            }
-            let tutorials: Vec<String> = manual::shown_in(self.d, self.f, e)
-                .into_iter()
-                .map(|p| self.tutorial_link(p))
-                .collect();
-            if !tutorials.is_empty() {
-                let _ = write!(
-                    o,
-                    r#"<p class="see-also">See it in {}.</p>"#,
-                    tutorials.join(", ")
-                );
-            }
-            if !self.d.reader() {
-                let _ = write!(
-                    o,
-                    r#"<details class="tested"><summary>How this is tested {}</summary>{}<dl class="meta">"#,
-                    self.verdict_badge(e),
-                    self.gherkin(&x.steps)
-                );
-                for (k, v) in self.relations(e) {
-                    let _ = write!(o, "<dt>{k}</dt><dd>{v}</dd>");
-                }
-                o.push_str("</dl></details>");
-            }
-            o.push_str("</section>");
         }
         self.page(Here::Feature(id), &feature.name, &o)
+    }
+
+    /// One expectation on its topic page: what happens, a screenshot of it, and how it is tested.
+    fn expectation_entry(&self, e: ExpId) -> String {
+        let s = self.suite();
+        let mut o = String::new();
+        let x = s.exp(e);
+        let _ = write!(
+            o,
+            r#"<section class="exp" id="{}"><h2>{}</h2>"#,
+            esc(&x.slug),
+            esc(&x.name)
+        );
+        for p in &paragraphs(&x.description) {
+            let _ = write!(o, "<p>{}</p>", self.prose(p));
+        }
+        let how = voice::how(s, &x.steps);
+        let _ = write!(o, r#"<p class="how">{}</p>"#, self.prose(&how));
+        o.push_str(&self.exception_notes(e));
+        match self.f.shot_of(self.d, e) {
+            Some((p, step, shot)) => {
+                if let Some(shot) = &shot {
+                    o.push_str(&self.figure(Some(shot), Status::Passed, false, false, &how));
+                }
+                let r = crate::step_result(self.d, p, step);
+                let xs = r.map(|r| crate::actions(&r.exchanges)).unwrap_or_default();
+                o.push_str(&self.exchanges(&xs, false, false));
+            }
+            None => {
+                let status = self
+                    .f
+                    .tested_by(e)
+                    .first()
+                    .map_or(Status::NotRun, |&p| self.f.status[p]);
+                o.push_str(&self.figure(None, status, false, false, ""));
+            }
+        }
+        let tutorials: Vec<String> = manual::shown_in(self.d, self.f, e)
+            .into_iter()
+            .map(|p| self.tutorial_link(p))
+            .collect();
+        if !tutorials.is_empty() {
+            let _ = write!(
+                o,
+                r#"<p class="see-also">See it in {}.</p>"#,
+                tutorials.join(", ")
+            );
+        }
+        if !self.d.reader() {
+            let _ = write!(
+                o,
+                r#"<details class="tested"><summary>How this is tested {}</summary>{}<dl class="meta">"#,
+                self.verdict_badge(e),
+                self.gherkin(&x.steps)
+            );
+            for (k, v) in self.relations(e) {
+                let _ = write!(o, "<dt>{k}</dt><dd>{v}</dd>");
+            }
+            o.push_str("</dl></details>");
+        }
+        o.push_str("</section>");
+        o
+    }
+
+    /// The copies of an `Examples:` table on their topic page: the title as written, then a
+    /// row for each copy with what happens in it. Each row has the copy's anchor, so a link to
+    /// one of them lands on its row.
+    fn table_entry(&self, table: usize, rows: &[ExpId]) -> String {
+        let s = self.suite();
+        let t = &s.tables[table];
+        let mut o = format!(
+            r#"<section class="exp examples" id="{}"><h2>{}</h2>"#,
+            esc(&manual::table_anchor(t)),
+            self.template(&t.title, &t.columns)
+        );
+        for p in &paragraphs(&t.description) {
+            let _ = write!(o, "<p>{}</p>", self.prose(&manual::unfilled(p, &t.columns)));
+        }
+        o.push_str(r#"<table class="examples"><thead><tr>"#);
+        for c in &t.columns {
+            let _ = write!(o, "<th>{}</th>", esc(c));
+        }
+        o.push_str("<th>What happens</th>");
+        if !self.d.reader() {
+            o.push_str("<th>Tests</th>");
+        }
+        o.push_str("</tr></thead><tbody>");
+        for &e in rows {
+            let x = s.exp(e);
+            let _ = write!(o, r#"<tr id="{}">"#, esc(&x.slug));
+            for v in x.row.iter().flat_map(|r| &r.values) {
+                let _ = write!(o, "<td>{}</td>", esc(v));
+            }
+            let _ = write!(o, "<td>{}</td>", self.prose(&voice::how(s, &x.steps)));
+            if !self.d.reader() {
+                let _ = write!(o, "<td>{}</td>", self.verdict_badge(e));
+            }
+            o.push_str("</tr>");
+        }
+        o.push_str("</tbody></table>");
+        if !self.d.reader() {
+            o.push_str(r#"<details class="tested"><summary>How this is tested</summary>"#);
+            o.push_str(&self.gherkin(&t.steps));
+            let _ = write!(
+                o,
+                r#"<pre class="gherkin">{}</pre>"#,
+                esc(&manual::examples_table(t, rows.iter().map(|&e| s.exp(e))))
+            );
+            let tested: Vec<String> = rows
+                .iter()
+                .flat_map(|&e| self.f.tested_by(e))
+                .take(5)
+                .map(|p| self.test_link(p))
+                .collect();
+            if !tested.is_empty() {
+                let _ = write!(
+                    o,
+                    r#"<dl class="meta"><dt>Tested by</dt><dd>{}</dd></dl>"#,
+                    tested.join(", ")
+                );
+            }
+            o.push_str("</details>");
+        }
+        o.push_str("</section>");
+        o
+    }
+
+    /// A table's title, each `<column>` set as one.
+    fn template(&self, title: &str, columns: &[String]) -> String {
+        manual::template(title, columns)
+            .into_iter()
+            .map(|(t, col)| {
+                if col {
+                    format!("<var>{}</var>", esc(&t))
+                } else {
+                    esc(&t)
+                }
+            })
+            .collect()
     }
 
     fn tutorial_page(&self, i: usize) -> String {
@@ -2400,23 +2516,71 @@ impl Site<'_> {
     }
 
     fn states_page(&self) -> String {
-        let s = self.suite();
-        let by = expectation_graph::states::default_by(s);
-        let map = expectation_graph::states::explore(
-            s,
-            &self.d.analysis.precedence,
-            &by,
-            Default::default(),
+        if !self.split_map() {
+            return self.state_map_page(None);
+        }
+        let mut o = String::from(
+            r#"<h1>State map</h1><p class="lede">Every state the app can get into from each section's setup, and every way from one to another. The suite is large, so each section's setup has a map of its own: what can happen from there, whichever section that leads into.</p><ul>"#,
         );
+        for id in self.state_roots() {
+            let _ = write!(
+                o,
+                r#"<li><a href="{}">{}</a></li>"#,
+                esc(&self.states_url(id)),
+                esc(&self.chain_name(id))
+            );
+        }
+        o.push_str("</ul>");
+        self.page(Here::States, "State map", &o)
+    }
+
+    /// The states from one section's setup, when the state map is split.
+    fn section_states_page(&self, id: SectionId) -> String {
+        self.state_map_page(Some(id))
+    }
+
+    /// The state map: the whole of it, or the part that starts from one section's setup.
+    fn state_map_page(&self, from: Option<SectionId>) -> String {
+        let s = self.suite();
+        let whole = self.state_map.get_or_init(|| {
+            let by = expectation_graph::states::default_by(s);
+            expectation_graph::states::explore(
+                s,
+                &self.d.analysis.precedence,
+                &by,
+                Default::default(),
+            )
+        });
+        let part;
+        let map = match from {
+            Some(id) => {
+                part = whole.from_section(id);
+                &part
+            }
+            None => whole,
+        };
+        // Only the states something on this map changes tell its states apart.
         let names: Vec<String> = map
             .by
             .iter()
+            .filter(|&&v| from.is_none() || map.states.iter().any(|st| st.cond.get(v).is_some()))
             .map(|&v| s.vocabulary.var(v).subject.clone())
             .collect();
-        let mut o = String::from("<h1>State map</h1>");
+        let mut o = match from {
+            Some(id) => format!(
+                r#"<p class="kicker"><a href="states.html">State map</a></p><h1>{}</h1>"#,
+                esc(&self.chain_name(id))
+            ),
+            None => String::from("<h1>State map</h1>"),
+        };
         let _ = write!(
             o,
-            r#"<p class="lede">Every state the app can get into from each section's setup, told apart by {}, and every way from one to another. A screenshot is from a test step that was in the state.</p><p class="legend"><span class="badge ok">start</span> Arrows are coloured by the verdict of the expectations behind them: <span class="badge ok">verified</span> <span class="badge bad">failed</span> <span class="badge idle">not verified</span>. States more than a move from the start are folded away at first: pick a state to see what can happen there and open the states it leads to (a <strong>+N</strong> on a card counts the ones still folded behind it). Drag to pan and scroll to zoom. <a href="map.html">The map of expectations</a> shows the same behaviour by rule instead of by state.</p>"#,
+            r#"<p class="lede">Every state the app can get into from {}, told apart by {}, and every way from one to another. A screenshot is from a test step that was in the state.</p><p class="legend"><span class="badge ok">start</span> Arrows are coloured by the verdict of the expectations behind them: <span class="badge ok">verified</span> <span class="badge bad">failed</span> <span class="badge idle">not verified</span>. States more than a move from the start are folded away at first: pick a state to see what can happen there and open the states it leads to (a <strong>+N</strong> on a card counts the ones still folded behind it). Drag to pan and scroll to zoom. <a href="map.html">The map of expectations</a> shows the same behaviour by rule instead of by state.</p>"#,
+            if from.is_some() {
+                "this section's setup"
+            } else {
+                "each section's setup"
+            },
             esc(&expectation_model::text::join_and(&names))
         );
         if map.truncated {
@@ -2425,11 +2589,18 @@ impl Site<'_> {
         o.push_str(&crate::states::html(
             self.d,
             self.f,
-            &map,
+            map,
             &|e| self.exp_link(e),
             &|i| self.test_link(i),
         ));
-        self.page(Here::States, "State map", &o)
+        match from {
+            Some(id) => self.page(
+                Here::StatesIn(id),
+                &format!("State map: {}", self.chain_name(id)),
+                &o,
+            ),
+            None => self.page(Here::States, "State map", &o),
+        }
     }
 
     fn vocabulary_page(&self) -> String {
