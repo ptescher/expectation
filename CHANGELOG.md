@@ -1,12 +1,14 @@
 # Changelog
 
-What changed for people who use Expectation. There is no tagged release yet: until there is,
-pin a commit (see [Pinning a version](https://expectation.sim001.net/guide/cli.html#pinning-a-version)).
+What changed for people who use Expectation, one release at a time (see
+[Pinning a version](https://expectation.sim001.net/guide/cli.html#pinning-a-version)).
 Pushing a tag `v<version>` builds the `expectation` and `expectation-run` binaries for Linux
 and macOS and attaches them to a GitHub release
 ([`release.yml`](.github/workflows/release.yml)).
 
-## Unreleased
+## 0.1.0 (2026-12-07)
+
+The first release.
 
 ### Added
 
