@@ -611,8 +611,8 @@ pub fn reaching_plans(suite: &Suite, analysis: &Analysis) -> Vec<Plan> {
 
 /// Generated plans: [`reaching_plans`], then plans for the expectations that no plan in `plans`
 /// (or those) exercises, following each one's shortest route from the flow graph. One the flow
-/// graph has no route to is tested on its own: its Given arranged on its section's start, then
-/// its When. Plans that can't be made clean are skipped.
+/// graph has no route to, or whose route doesn't make a clean test, is tested on its own: its
+/// Given arranged on its section's start, then its When. Plans that can't be made clean are skipped.
 pub fn coverage_plans(suite: &Suite, analysis: &Analysis, plans: &[Plan]) -> Vec<Plan> {
     let scopes = Scopes::new(suite);
     let mut out = reaching_plans(suite, analysis);
@@ -652,81 +652,84 @@ pub fn coverage_plans(suite: &Suite, analysis: &Analysis, plans: &[Plan]) -> Vec
         if route.is_some_and(|r| r.steps.is_empty()) {
             continue;
         }
-        // Without a route, the expectation on its own: its Given arranged on the section's
-        // start, then its When (an invariant needs no step: it's checked at the start).
-        let (start, steps, title) = match route {
-            Some(r) => (
-                r.start.clone(),
-                r.steps.clone(),
-                format!("Reaching «{}»", e.name),
-            ),
-            None if e.is_invariant() => (
-                section.start.overlay(&e.given),
-                vec![],
-                format!("Arranging «{}»", e.name),
-            ),
-            None => (
-                section.start.overlay(&e.given),
-                vec![e.id],
-                format!("Arranging «{}»", e.name),
-            ),
-        };
-        let inputs = steps.iter().enumerate().map(|(n, &s)| {
-            let x = suite.exp(s);
-            let text = when_text(x);
-            Input {
-                action: x.trigger.clone(),
-                checks: &[],
-                written: text.clone(),
-                text,
-                span: x.span.clone(),
-                group: n + 1,
-            }
-        });
-        let mut given: Vec<StepText> = suite
-            .chain(section.id)
-            .iter()
-            .flat_map(|s| s.setup_steps.iter().cloned())
-            .collect();
-        for (var, c) in start
-            .iter()
-            .filter(|(v, c)| section.start.get(*v) != Some(c))
-        {
-            let span = e.span.clone();
-            let (text, meaning) = (
-                suite.vocabulary.var(var).describe(c),
-                Some(expectation_model::Said::Fact(var, *c)),
-            );
-            given.push(StepText {
-                keyword: Keyword::Given,
-                text,
-                span,
-                meaning,
+        // Without a route, or with one that doesn't make a clean test (a step on it leaves open
+        // what applies), the expectation on its own: its Given arranged on the section's start,
+        // then its When (an invariant needs no step: it's checked at the start).
+        let ways = route.map(Some).into_iter().chain([None]);
+        let plan = ways.into_iter().find_map(|route| {
+            let (start, steps, title) = match route {
+                Some(r) => (
+                    r.start.clone(),
+                    r.steps.clone(),
+                    format!("Reaching «{}»", e.name),
+                ),
+                None if e.is_invariant() => (
+                    section.start.overlay(&e.given),
+                    vec![],
+                    format!("Arranging «{}»", e.name),
+                ),
+                None => (
+                    section.start.overlay(&e.given),
+                    vec![e.id],
+                    format!("Arranging «{}»", e.name),
+                ),
+            };
+            let inputs = steps.iter().enumerate().map(|(n, &s)| {
+                let x = suite.exp(s);
+                let text = when_text(x);
+                Input {
+                    action: x.trigger.clone(),
+                    checks: &[],
+                    written: text.clone(),
+                    text,
+                    span: x.span.clone(),
+                    group: n + 1,
+                }
             });
-        }
-        let mut diags = vec![];
-        let head = Head {
-            origin: Origin::Coverage { target: e.id },
-            section: section.id,
-            title,
-            slug: match &e.stable_id {
-                Some(id) => format!("coverage--{}", text::slug(id)),
-                None => prefixed(&section.slug, &format!("coverage--{}", text::slug(&e.name))),
-            },
-            start,
-            given,
-        };
-        let plan = build(
-            suite,
-            &analysis.precedence,
-            &scopes,
-            head,
-            inputs,
-            &mut diags,
-        );
-        if diags.iter().any(|d| d.is_error()) {
-            continue;
-        }
+            let mut given: Vec<StepText> = suite
+                .chain(section.id)
+                .iter()
+                .flat_map(|s| s.setup_steps.iter().cloned())
+                .collect();
+            for (var, c) in start
+                .iter()
+                .filter(|(v, c)| section.start.get(*v) != Some(c))
+            {
+                let span = e.span.clone();
+                let (text, meaning) = (
+                    suite.vocabulary.var(var).describe(c),
+                    Some(expectation_model::Said::Fact(var, *c)),
+                );
+                given.push(StepText {
+                    keyword: Keyword::Given,
+                    text,
+                    span,
+                    meaning,
+                });
+            }
+            let mut diags = vec![];
+            let head = Head {
+                origin: Origin::Coverage { target: e.id },
+                section: section.id,
+                title,
+                slug: match &e.stable_id {
+                    Some(id) => format!("coverage--{}", text::slug(id)),
+                    None => prefixed(&section.slug, &format!("coverage--{}", text::slug(&e.name))),
+                },
+                start,
+                given,
+            };
+            let plan = build(
+                suite,
+                &analysis.precedence,
+                &scopes,
+                head,
+                inputs,
+                &mut diags,
+            );
+            (!diags.iter().any(|d| d.is_error())).then_some(plan)
+        });
+        let Some(plan) = plan else { continue };
         for &x in &plan.start_invariants {
             covered[x.0 as usize] = true;
         }

@@ -207,6 +207,54 @@ Feature: End
     }
 
     #[test]
+    fn coverage_arranges_what_a_route_leaves_unclear() {
+        // Turning the key leads to the open door, but whether the alarm sounds then depends on
+        // the lamp, which nothing says. The bell can still be tested: with the door open.
+        let src = "
+Vocabulary:
+  State: the door is shut | open
+  State: the lamp is off | on
+  State: the alarm is silent | sounding
+  State: the visitor is outside | inside
+  Event: the key turns
+  Event: the bell rings
+
+Background:
+  Given the door is shut
+  And the alarm is silent
+  And the visitor is outside
+
+Feature: Door
+  Expectation: The key opens the door
+    Given the door is shut
+    When the key turns
+    Then the door is open
+
+  Expectation: With the lamp on the key sounds the alarm
+    Given the lamp is on
+    When the key turns
+    Then the alarm is sounding
+
+  Expectation: The bell lets the visitor in
+    Given the door is open
+    When the bell rings
+    Then the visitor is inside
+";
+        let l = expectation_language::load_sources("t", &[("t.expect", src)]);
+        assert!(!l.has_errors(), "{}", l.render_diagnostics());
+        let (s, a) = (&l.suite, expectation_graph::analyze(&l.suite));
+        assert_eq!(a.flow.routes[2].as_ref().unwrap().steps.len(), 2);
+        let generated = coverage_plans(s, &a, &[]);
+        let bell = generated
+            .iter()
+            .find(|p| p.title.contains("The bell lets the visitor in"))
+            .expect("a test for the bell");
+        assert_eq!(bell.title, "Arranging «The bell lets the visitor in»");
+        assert_eq!(bell.steps.len(), 1);
+        assert_eq!(bell.steps[0].fired, vec![expectation_model::ExpId(2)]);
+    }
+
+    #[test]
     fn every_state_a_move_from_the_start_gets_a_visit() {
         // From the kettle off, two moves lead out: switching it on and unplugging it. The story
         // switches it on, so only the unplugged kettle needs a test of its own.
