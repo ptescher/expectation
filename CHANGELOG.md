@@ -6,6 +6,14 @@ Pushing a tag `v<version>` builds the `expectation` and `expectation-run` binari
 and macOS and attaches them to a GitHub release
 ([`release.yml`](.github/workflows/release.yml)).
 
+## Unreleased
+
+### Fixed
+
+- An expectation whose shortest route doesn't make a clean test (a step on it leaves open what
+  applies) gets a generated test that arranges its Given directly, as one with no route does. It
+  was left without a test, and nothing said so.
+
 ## 0.1.0 (2026-12-07)
 
 The first release.
